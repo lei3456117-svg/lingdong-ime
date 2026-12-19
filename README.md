@@ -10,8 +10,8 @@
 
 | 平台 / 架构 | 文件名 | 大小 | SHA-256 | 状态 |
 |---|---|---|---|---|
-| macOS Apple Silicon（M 系列） | `灵动输入法-2.3.73-macOS-arm64.pkg` | 929.9 MiB | `077ddeea22789edd74ed2c449cbbdeebe68dcbace2bc95a094058d85be589e8b` | 已实机装机验证 |
-| macOS Intel（x86_64） | `灵动输入法-2.3.73-macOS-x86_64.pkg` | 898.8 MiB | `e5213d8ac21edd8e9cfcee77c6ad263affd0ad4fdaf37683baf77af68a229ebb` | 测试包（Rosetta 冒烟通过，待 Intel 真机验收） |
+| macOS Apple Silicon（M 系列） | `LingdongInputMethod-2.3.73-macOS-arm64.pkg` | 929.9 MiB | `077ddeea22789edd74ed2c449cbbdeebe68dcbace2bc95a094058d85be589e8b` | 已实机装机验证 |
+| macOS Intel（x86_64） | `LingdongInputMethod-2.3.73-macOS-x86_64.pkg` | 898.8 MiB | `e5213d8ac21edd8e9cfcee77c6ad263affd0ad4fdaf37683baf77af68a229ebb` | 测试包（Rosetta 冒烟通过，待 Intel 真机验收） |
 | Windows | — | — | — | 待更新（暂留空） |
 
 ## 安装方法（macOS）
