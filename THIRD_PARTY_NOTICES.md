@@ -1,0 +1,26 @@
+# 第三方开源组件与模型声明（Third-Party Notices）
+
+灵动输入法（Lingdong Input Method）桌面端发行包、产品文档与展示网页版权归开发者 **@lei3456117-svg** 所有。
+
+`Copyright (C) 2026 @lei3456117-svg (https://github.com/lei3456117-svg | https://x.com/Jonworklei)`
+
+本仓库仅公开发布产品介绍页、使用说明、第三方开源协议声明以及 GitHub Releases 中的 macOS `v2.3.73` 安装包（核心应用源码暂不随本仓库公开）。
+
+灵动输入法安装包内集成的以下第三方开源项目、词库与预训练模型各自遵循其上游原始协议，不包含在单一版权归属内；再分发安装包时，请一并保留对应的版权声明与许可文本。
+
+| 组件 / 模型 | 用途 | 上游仓库 / 模型卡 | 许可协议 |
+|---|---|---|---|
+| **Rime / librime** | 拼音输入法引擎 | https://github.com/rime/librime | `BSD-3-Clause` |
+| **雾凇拼音（rime-ice）** | 简体拼音方案与词库 | https://github.com/iDvel/rime-ice | `GPL-3.0`（全文见 [LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)） |
+| **sherpa-onnx** | 本地语音推理运行时 | https://github.com/k2-fsa/sherpa-onnx | `Apache-2.0` |
+| **Zipformer（icefall）** | 流式语音预览模型框架 | https://github.com/k2-fsa/icefall | `Apache-2.0`（预训练权重以对应模型卡为准） |
+| **SenseVoice** | 整句语音识别定稿模型 | https://github.com/QwenAudio/SenseVoice | 源码 `MIT`；官方 `SenseVoiceSmall` 权重遵循 *FunASR Model Open Source License Agreement v1.1* |
+| **Silero VAD** | 语音活动检测 | https://github.com/snakers4/silero-vad | `MIT` |
+| **3D-Speaker** | 本机声纹比对模型 | https://github.com/modelscope/3D-Speaker | `Apache-2.0` |
+| **Qwen2.5-0.5B-Instruct** | 可选本地文本润色模型 | https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct | `Apache-2.0` |
+
+## 说明
+
+1. 本文件仅记录第三方开源协议归属，不替代各上游项目的完整 `LICENSE` / 模型卡条款。
+2. 随包分发的 `GPL-3.0` 完整许可文本保存在 [LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)。
+3. 本仓库与公开发布的 `.pkg` 安装包均不包含任何个人声纹档案、输入历史、本机私有词库或签名证书。
