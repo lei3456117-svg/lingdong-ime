@@ -1,10 +1,10 @@
 # 第三方开源组件与模型声明（Third-Party Notices）
 
-灵动输入法（Lingdong Input Method）桌面端发行包、产品文档与展示网页版权归开发者 **@lei3456117-svg** 所有。
+灵动输入法（Lingdong Input Method）自研源码以 **GNU General Public License v3.0（GPL-3.0）** 发布，见根目录 [LICENSE](LICENSE)。
 
 `Copyright (C) 2026 @lei3456117-svg (https://github.com/lei3456117-svg | https://x.com/Jonworklei)`
 
-本仓库仅公开发布产品介绍页、使用说明、第三方开源协议声明以及 GitHub Releases 中的 macOS `v2.3.73` 安装包（核心应用源码暂不随本仓库公开）。
+本仓库公开发布 `v2.3.75` 自研源码（`source-python/`、`source-swift/`、`tools/`）、产品介绍页、使用说明、第三方开源协议声明以及 GitHub Releases 中的 macOS `v2.3.75` 安装包。
 
 灵动输入法安装包内集成的以下第三方开源项目、词库与预训练模型各自遵循其上游原始协议，不包含在单一版权归属内；再分发安装包时，请一并保留对应的版权声明与许可文本。
 

@@ -5,7 +5,7 @@
 - **在线展示与交互演示页**：https://lei3456117-svg.github.io/lingdong-ime/
 - **安装包下载（macOS v2.3.75）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.75
 
-> 本仓库提供产品展示页、使用说明、第三方开源组件协议声明以及 **macOS v2.3.75** 双架构安装包下载；核心应用源码暂不随本仓库公开。
+> 本仓库提供 **灵动输入法 macOS v2.3.75** 自研源码（**GPL-3.0**）、构建与测试脚本、产品展示页、使用说明、第三方组件协议声明及双架构安装包下载。
 
 ## 下载（v2.3.75）
 
@@ -27,6 +27,10 @@
 
 - [index.html](index.html)：产品交互演示与功能介绍网页（可在浏览器离线打开，内置短句、连续听写、声纹与拼音演示）。
 - [灵动输入法-产品介绍.md](灵动输入法-产品介绍.md)：完整产品功能与按键说明。
+- `source-python/`：Python 识别、纠错、声纹过滤与更新检查后台源码（GPL-3.0）。
+- `source-swift/`：macOS 原生输入法外壳（InputMethodKit）、Rime 桥接与候选窗源码（GPL-3.0）。
+- `tools/`：构建、打包、冒烟与回归测试脚本（GPL-3.0）。
+- [LICENSE](LICENSE)：本仓库自研源码许可协议（GPL-3.0）。
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)：集成第三方开源引擎、词库与模型的协议声明。
 
 ## 隐私与安全声明
