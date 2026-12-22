@@ -14,8 +14,8 @@ RESOURCES_DIR="$APP_DIR/Contents/Resources"
 #      macOS 认为是一个新 App，于是重装后必定重弹一次「允许」。
 # 证书签名后 requirement 变成 identifier + certificate leaf，重打包也不再重问。
 # 覆盖方式：LINGDONG_SIGN_ID="其他证书名" ./build.sh
-SIGN_ID="${LINGDONG_SIGN_ID:--}"
-if [ "$SIGN_ID" != "-" ] && ! security find-certificate -c "$SIGN_ID" >/dev/null 2>&1; then
+SIGN_ID="${LINGDONG_SIGN_ID:-Lingdong Local Codesign}"
+if ! security find-certificate -c "$SIGN_ID" >/dev/null 2>&1; then
     echo "⚠️  未找到代码签名证书「$SIGN_ID」，本次退回 adhoc 签名（重装后会重新询问麦克风权限）"
     SIGN_ID="-"
 fi
@@ -84,6 +84,7 @@ swiftc -O \
     "$SCRIPT_DIR/CandidateStrip.swift" \
     "$SCRIPT_DIR/RimeEngine.swift" \
     "$SCRIPT_DIR/SecureInputRecovery.swift" \
+    "$SCRIPT_DIR/ControllerRouting.swift" \
     "$SCRIPT_DIR/LingdongInputController.swift" \
     "$SCRIPT_DIR/IPCBridge.swift" \
     "$SCRIPT_DIR/main.swift"

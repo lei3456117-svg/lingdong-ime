@@ -81,7 +81,7 @@ except ImportError:  # pragma: no cover - 仅包内导入路径
     )
 
 APP_BRAND_NAME = "灵动输入法"
-APP_VERSION = "2.3.75"
+APP_VERSION = "2.3.82"
 
 # ---- 语音键单击/双击/长按语义（纯函数，便于离线单测） ----
 
@@ -665,6 +665,7 @@ from text_refiner import (
     strip_sensevoice_tags,
     is_preview_noise,
     record_learned_correction,
+    extract_backspace_correction,
     detect_app_context,
     adapt_text_for_context,
     APP_CONTEXT_PROFILES,
@@ -4652,34 +4653,44 @@ class ASRDesktopEngine:
             self._learning_timer.cancel()
 
         def _do_analyze():
+            orig_seg = ""
+            committed_at = 0.0
+            bs_count = 0
+            commit_bundle = ""
+            anchor = None
+            has_marked = False
             try:
-                # 若用户退格删除了字，尝试从当前前台应用读取用户改后的词汇
-                # 最常见模式：上一句末尾 N 个字被删除，用户改写了对应词汇
-                if self.backspace_count_after_commit > 0 and self.last_committed_seg:
-                    clean_orig = re.sub(r"[。？！，、\s]+$", "", self.last_committed_seg)
-                    n_del = min(len(clean_orig), self.backspace_count_after_commit)
+                with self.typing_lock:
+                    bs_count = self.backspace_count_after_commit
+                    orig_seg = self.last_committed_seg
+                    committed_at = self.last_committed_time
+                    commit_bundle = getattr(self, 'last_committed_bundle', '') or ''
+                    anchor = getattr(self, 'last_committed_focus_anchor', None)
+                    has_marked = bool(getattr(self, '_has_uncommitted_marked_text', False))
+                if bs_count > 0 and orig_seg:
+                    clean_orig = re.sub(r"[。？！，、\s]+$", "", orig_seg)
+                    n_del = min(len(clean_orig), bs_count)
                     deleted_chunk = clean_orig[-n_del:]
                     if 1 <= len(deleted_chunk) <= 8:
                         # 只报告字符数量，绝不打印用户文本
                         print(f"[SelfLearning] 检测到用户退格删除，字符数: {len(deleted_chunk)}", flush=True)
-                    # 只在能读到输入框文字时推断词对；读不到 / 密码框 / 无改动一律不学。
+                    # 只在同应用、同输入框焦点、无选区、无未上屏组合态时锚定推断词对；
+                    # 缺 bundle 或缺焦点锚点一律 fail-closed 不学。
                     pair = None
                     injector = getattr(self, 'platform_injector', None)
-                    if injector is not None:
+                    if injector is not None and commit_bundle and anchor is not None:
                         ctx = injector.get_focused_context(max_chars=80)
-                        if isinstance(ctx, dict) and not ctx.get('is_secure'):
-                            current = ctx.get('text_before') or ''
-                            if current:
-                                window = current[-80:]
-                                prefix = 0
-                                limit = min(len(clean_orig), len(window))
-                                while prefix < limit and clean_orig[prefix] == window[prefix]:
-                                    prefix += 1
-                                old_tail = clean_orig[prefix:]
-                                new_tail = window[prefix:]
-                                if (1 <= len(old_tail) <= 8 and 1 <= len(new_tail) <= 8
-                                        and old_tail != new_tail):
-                                    pair = (old_tail, new_tail)
+                        if isinstance(ctx, dict) and not ctx.get('is_secure') and not (ctx.get('selected_text') or ''):
+                            ctx_bundle = ctx.get('bundle_id') or ''
+                            same_bundle = bool(ctx_bundle and commit_bundle == ctx_bundle)
+                            same_focus = bool(injector.is_focus_anchor_matched(anchor))
+                            if same_bundle and same_focus:
+                                pair = extract_backspace_correction(
+                                    clean_orig,
+                                    ctx.get('text_before') or '',
+                                    bs_count,
+                                    has_active_marked=has_marked,
+                                )
                     if pair:
                         if record_learned_correction(pair[0], pair[1]):
                             print("[SelfLearning] 已记住退格纠正", flush=True)
@@ -4688,7 +4699,9 @@ class ASRDesktopEngine:
             except Exception:
                 print("[SelfLearning] 分析退格异常", flush=True)
             finally:
-                self.backspace_count_after_commit = 0
+                with self.typing_lock:
+                    if self.last_committed_seg == orig_seg and self.last_committed_time == committed_at:
+                        self.backspace_count_after_commit = 0
 
         self._learning_timer = threading.Timer(2.0, _do_analyze)
         self._learning_timer.daemon = True
@@ -5372,6 +5385,9 @@ class ASRDesktopEngine:
                 from ipc.lingdong_ipc_client import ensure_lingdong_ime_selected
                 ensure_lingdong_ime_selected()
                 if hasattr(self, "ime_client") and self.ime_client:
+                    # 先清掉上一句残留的组合态，再进入语音会话；
+                    # 顺序反过来会让 cancel 把 isVoiceSessionActive 重置为 false，语音期光标探测全部失效。
+                    self.ime_client.cancel()
                     self.ime_client.prepare_session()
             except Exception:
                 pass
@@ -5497,8 +5513,6 @@ class ASRDesktopEngine:
             self._confirm_delete_dialog_open = False
             self._committed_in_session = False
             self._has_uncommitted_marked_text = False
-            if hasattr(self, "ime_client") and self.ime_client:
-                self.ime_client.cancel()
             self.latest_energy = 0.0
 
             if hasattr(self, "capsule_bar") and self.capsule_bar:

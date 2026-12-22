@@ -3,18 +3,18 @@
 灵动是一款面向 macOS 的离线输入法，将 **Rime 拼音输入** 与 **本地大模型语音听写** 集成在同一个输入框中。按住右 Command 说话、松手定稿，支持本地声纹抗干扰过滤与可选的本地 Qwen 文本润色，断网可用。
 
 - **在线展示与交互演示页**：https://lei3456117-svg.github.io/lingdong-ime/
-- **安装包下载（macOS v2.3.75）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.75
+- **安装包下载（macOS v2.3.82）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.82
 
-> 本仓库提供 **灵动输入法 macOS v2.3.75** 自研源码（**GPL-3.0**）、构建与测试脚本、产品展示页、使用说明、第三方组件协议声明及双架构安装包下载。
+> 本仓库提供 **灵动输入法 macOS v2.3.82** 自研源码（**GPL-3.0**）、构建与测试脚本、产品展示页、使用说明、第三方组件协议声明及双架构安装包下载。
 
-## 下载（v2.3.75）
+## 下载（v2.3.82）
 
-前往 [Releases · v2.3.75](https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.75) 下载对应芯片的安装包：
+前往 [Releases · v2.3.82](https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.82) 下载对应芯片的安装包：
 
 | 平台 / 架构 | 文件名 | 大小 | SHA-256 | 状态 |
 |---|---|---|---|---|
-| macOS Apple Silicon（M 系列） | `LingdongInputMethod-2.3.75-macOS-arm64.pkg` | 930.0 MiB | `63fa23121798246ca2d3fe1b1f6d3e22203e9276f5f52c166aaf4bb6c21b1bf8` | 已实机装机验证 |
-| macOS Intel（x86_64） | `LingdongInputMethod-2.3.75-macOS-x86_64.pkg` | 898.8 MiB | `0c74bec819b9272ef046ee1aa50d5c4ade24b53602846ac214d026d895b319a5` | 测试包（Rosetta 冒烟通过，待 Intel 真机验收） |
+| macOS Apple Silicon（M 系列） | `LingdongInputMethod-2.3.82-macOS-arm64.pkg` | 930.0 MiB | `38ed14730f2f877162fd94f2de4699e7d72492ba30115cc6927a27f7901c68b3` | 已实机装机验证 |
+| macOS Intel（x86_64） | `LingdongInputMethod-2.3.82-macOS-x86_64.pkg` | 898.8 MiB | `2ed448409e79446fa2a6d515da50c7d8c7123dd1d2bb1e36c9cd3d834d7e8b88` | 测试包（Rosetta 冒烟通过，待 Intel 真机验收） |
 | Windows | — | — | — | 待更新（暂留空） |
 
 ## 安装方法（macOS）

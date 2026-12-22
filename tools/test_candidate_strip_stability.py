@@ -43,6 +43,49 @@ assert(f1.origin.x == -634 && f2.origin.x == -634, "预算内候选变宽，x �
 let f3 = StripLayout.frame(anchor: anchor, size: NSSize(width: 500, height: 66), screen: side)
 assert(f3.origin.x == -634 && abs((f3.origin.y + f3.size.height) - (f1.origin.y + f1.size.height)) < 0.001,
        "换行变高时底边仍贴光标下方，不上下跳")
+// 2.3.81：同组拼音内跟随阈值降到 2pt/4pt（微信聊天框每字 4-6pt 必须跟，1-2pt 子像素抖动不跟）
+assert(!StripLayout.shouldRepositionInComposition(current: base, next: NSRect(x: 1202, y: 500, width: 2, height: 18)))
+assert(StripLayout.shouldRepositionInComposition(current: base, next: NSRect(x: 1204, y: 500, width: 2, height: 18)), "微信每字 4px 必须跟")
+assert(StripLayout.shouldRepositionInComposition(current: base, next: NSRect(x: 1205, y: 500, width: 2, height: 18)))
+assert(!StripLayout.shouldRepositionInComposition(current: base, next: NSRect(x: 1200, y: 504, width: 2, height: 18)))
+assert(StripLayout.shouldRepositionInComposition(current: base, next: NSRect(x: 1200, y: 505, width: 2, height: 18)))
+
+// 2.3.81：attributes 探针索引在打字组合态绝不包含 0（防拽回拼音起点或顶部搜索框）
+assert(StripLayout.attributeProbeIndices(compositionLength: 1, isTyping: true) == [1])
+assert(StripLayout.attributeProbeIndices(compositionLength: 2, isTyping: true) == [2, 1])
+assert(StripLayout.attributeProbeIndices(compositionLength: 5, isTyping: true) == [5, 4])
+assert(!StripLayout.attributeProbeIndices(compositionLength: 5, isTyping: true).contains(0))
+assert(StripLayout.attributeProbeIndices(compositionLength: 0, isTyping: true) == [0])
+assert(StripLayout.attributeProbeIndices(compositionLength: 5, isTyping: false) == [0])
+
+// 2.3.81：宿主 attributes 快路径缓存行为（首次探出后启用快路径，连续 3 次全空退回全探）
+var cache = HostAttributesProbeCache(missResetThreshold: 3)
+let wx = "com.tencent.xinWeChat"
+assert(!cache.shouldUseFastPath(bundleId: wx, isTyping: true, compositionLength: 3))
+cache.recordResult(bundleId: wx, usedFastPath: false, succeededViaAttributes: true, succeeded: true)
+assert(cache.shouldUseFastPath(bundleId: wx, isTyping: true, compositionLength: 3))
+assert(!cache.shouldUseFastPath(bundleId: wx, isTyping: false, compositionLength: 3), "语音不走打字快路径")
+assert(!cache.shouldUseFastPath(bundleId: wx, isTyping: true, compositionLength: 0))
+// 连续 2 次 miss 仍保持快路径（不因微信偶发忙回 0 就轰炸 firstRect）
+cache.recordResult(bundleId: wx, usedFastPath: true, succeededViaAttributes: false, succeeded: false)
+assert(cache.shouldUseFastPath(bundleId: wx, isTyping: true, compositionLength: 3))
+cache.recordResult(bundleId: wx, usedFastPath: true, succeededViaAttributes: false, succeeded: false)
+assert(cache.shouldUseFastPath(bundleId: wx, isTyping: true, compositionLength: 3))
+// 第 3 次 miss 退出快路径以允许下次全探重检
+cache.recordResult(bundleId: wx, usedFastPath: true, succeededViaAttributes: false, succeeded: false)
+assert(!cache.shouldUseFastPath(bundleId: wx, isTyping: true, compositionLength: 3))
+// 通过 marked/firstRect 成功的宿主不进 attributes 快路径
+cache.recordResult(bundleId: "com.apple.Notes", usedFastPath: false, succeededViaAttributes: false, succeeded: true)
+assert(!cache.shouldUseFastPath(bundleId: "com.apple.Notes", isTyping: true, compositionLength: 3))
+
+// 2.3.82：普通应用默认全程走系统 IMKCandidates，仅 Spotlight 或无系统候选窗时才用自绘条 CandidateStrip
+assert(!StripLayout.shouldUseCustomStrip(bundleId: "com.tencent.xinWeChat", hasSystemCandidatesWindow: true))
+assert(!StripLayout.shouldUseCustomStrip(bundleId: "com.google.Chrome", hasSystemCandidatesWindow: true))
+assert(!StripLayout.shouldUseCustomStrip(bundleId: "", hasSystemCandidatesWindow: true))
+assert(StripLayout.shouldUseCustomStrip(bundleId: "com.apple.Spotlight", hasSystemCandidatesWindow: true))
+assert(StripLayout.shouldUseCustomStrip(bundleId: "com.apple.spotlight", hasSystemCandidatesWindow: true))
+assert(StripLayout.shouldUseCustomStrip(bundleId: "com.tencent.xinWeChat", hasSystemCandidatesWindow: false))
+
 print("SWIFT_STRIP_BEHAVIOR_OK")
 """
     with tempfile.TemporaryDirectory() as td:
@@ -86,6 +129,8 @@ def test_controller_locks_window_kind_within_word():
     assert "StripLayout.shouldReposition" in src, "queryCaret 与 presentPage 必须共享防抖死区"
     assert "lastStripAnchor" in src, "2.3.74：新起拼音须沿用上一轮锚点（死区内不跟随 ±3px 抖动）"
     assert "lastStripAnchor = nil" in src, "deactivateServer 须清掉 lastStripAnchor（换输入框不沿用旧锚点）"
+    assert "shouldRepositionInComposition" in src, "2.3.81：同组拼音内须用小阈值跟随微信每字 4-6px 横移"
+    assert "StripLayout.shouldUseCustomStrip(" in src, "2.3.82：普通应用必须默认走系统 IMKCandidates，仅 Spotlight/无系统窗走自绘条"
 
 
 if __name__ == "__main__":

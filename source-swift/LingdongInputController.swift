@@ -65,13 +65,6 @@ open class LingdongInputController: IMKInputController {
         var candidates: [LingdongInputController] = []
         let addUnique: (LingdongInputController?) -> Void = { c in
             guard let ctrl = c, ctrl.hasValidClient else { return }
-            let cid = ctrl.clientBundleId
-            if !cid.isEmpty && isIgnoredBundle(cid) {
-                return
-            }
-            if !frontBundle.isEmpty && !cid.isEmpty && cid != frontBundle {
-                return
-            }
             if !candidates.contains(where: { $0 === ctrl }) {
                 candidates.append(ctrl)
             }
@@ -102,37 +95,27 @@ open class LingdongInputController: IMKInputController {
         if candidates.isEmpty {
             return nil
         }
-        if candidates.count == 1 { return candidates[0] }
 
-        // 按（Bundle 精确匹配、活跃标记、最近有效光标坐标、最近激活/事件时间戳）综合打分
+        // 按（托管 XPC 面板活跃优先、Bundle 精确匹配、活跃标记、最近有效光标坐标、最近激活/事件时间戳）综合打分
+        // 不在这里对宿主做 selectedRange / firstRect：那是同步 XPC，用最近一次光标时间戳即可。
         let now = ProcessInfo.processInfo.systemUptime
-        var best = candidates[0]
-        var bestScore: Double = -1e18
-        for c in candidates {
-            var score: Double = c.lastActiveTimestamp
+        let snapshots = candidates.enumerated().map { idx, c in
             let cid = c.clientBundleId
-            if !frontBundle.isEmpty && cid == frontBundle {
-                score += 500.0
-            } else if cid.isEmpty {
-                score -= 200.0
-            }
-            if c.isActive {
-                score += 100.0
-            }
-            if c === currentActive {
-                score += 50.0
-            }
-            if (now - c.lastValidCaretTimestamp) < 30.0 {
-                score += 80.0
-            }
-            // 不在这里对宿主做 selectedRange / firstRect：那是同步 XPC，
-            // 微信等宿主一慢就会把主线程（含打字）卡住。用最近一次光标时间戳即可。
-            if score > bestScore {
-                bestScore = score
-                best = c
-            }
+            return ControllerRouting.Snapshot(
+                index: idx,
+                bundleId: cid,
+                isActive: c.isActive,
+                isCurrentActive: c === currentActive,
+                lastActiveTimestamp: c.lastActiveTimestamp,
+                hasRecentCaret: (now - c.lastValidCaretTimestamp) < 30.0,
+                isIgnored: !cid.isEmpty && isIgnoredBundle(cid),
+                ownerBundleId: c.ownerBundleId
+            )
         }
-        return best
+        guard let bestIdx = ControllerRouting.selectBestIndex(candidates: snapshots, frontBundle: frontBundle) else {
+            return nil
+        }
+        return candidates[bestIdx]
     }
 
     /// 标记当前是否正在进行语音会话（语音期间物理按键不介入拼音拦截）
@@ -199,9 +182,22 @@ open class LingdongInputController: IMKInputController {
     private var compositionAnchor: NSRect?
     /// 上一个拼音组合期用过的候选条锚点：新组合的光标与它相差在死区（dx≤16,dy≤6）内就沿用旧 x，防 ±3px 抖
     private var lastStripAnchor: NSRect?
+    /// 本轮组合期内是否拿到过有效光标 / 是否出现过全 0 返回：
+    /// 若整轮组合一次有效光标都没拿到且宿主回过 0（典型：微信内从搜索框切到聊天框，不触发 deactivateServer），
+    /// 组合结束时清掉跨控件旧锚点，下一词交回系统候选窗或等新真值，不再把候选条钉在旧搜索框。
+    private var compositionSawValidCaret: Bool = false
+    private var compositionSawZeroCaret: Bool = false
     private func resetCompositionPresentation() {
+        cancelTypingCaretRefreshes()
+        if compositionSawZeroCaret && !compositionSawValidCaret {
+            measuredCaret = nil
+            lastStripAnchor = nil
+        }
+        compositionSawValidCaret = false
+        compositionSawZeroCaret = false
         compositionWindowKind = .none
         compositionAnchor = nil
+        activeMarkedTextLength = 0
     }
     public static func hideCandidatesWindow() {
         strip?.hide()
@@ -217,6 +213,7 @@ open class LingdongInputController: IMKInputController {
     public var lastValidCaretTimestamp: TimeInterval = 0
     private var activeClient: Any?
     private var cachedBundleId: String = ""
+    public var ownerBundleId: String = ""
     
     public var hasValidClient: Bool {
         return self.getClient() != nil
@@ -246,6 +243,19 @@ open class LingdongInputController: IMKInputController {
         }
         self.isActive = true
         self.lastActiveTimestamp = ProcessInfo.processInfo.systemUptime
+        if ControllerRouting.isHostedPanelBundle(realBid) {
+            let frontBid = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+            if !frontBid.isEmpty && !LingdongInputController.isIgnoredBundle(frontBid) && !ControllerRouting.isHostedPanelBundle(frontBid) {
+                self.ownerBundleId = frontBid
+            } else if let lastBid = lastKnownUserApp?.bundleIdentifier,
+                      !lastBid.isEmpty,
+                      !LingdongInputController.isIgnoredBundle(lastBid),
+                      !ControllerRouting.isHostedPanelBundle(lastBid) {
+                self.ownerBundleId = lastBid
+            }
+        } else {
+            self.ownerBundleId = ""
+        }
         LingdongInputController.currentActive = self
         LingdongInputController.lastActive = self
         if !realBid.isEmpty {
@@ -290,6 +300,7 @@ open class LingdongInputController: IMKInputController {
     open override func deactivateServer(_ sender: Any!) {
         super.deactivateServer(sender)
         self.isActive = false
+        self.ownerBundleId = ""
         measuredCaret = nil
         lastStripAnchor = nil
         resetCompositionPresentation()
@@ -355,6 +366,12 @@ open class LingdongInputController: IMKInputController {
             if let p=candidatesWindow {p.update();p.show(IMKCandidatesLocationHint(kIMKLocateCandidatesBelowHint))}
             return
         }
+        if !StripLayout.shouldUseCustomStrip(bundleId: clientBundleId, hasSystemCandidatesWindow: candidatesWindow != nil) {
+            compositionWindowKind = .systemCandidates; compositionAnchor = nil
+            Self.strip?.hide()
+            if let p=candidatesWindow {p.update();p.show(IMKCandidatesLocationHint(kIMKLocateCandidatesBelowHint))}
+            return
+        }
         let search = StripLayout.spotlightWindow(clientBundleId)
         // 光标无效时不许拿鼠标当锚点：候选条会钉在鼠标上、盖住正文（2.3.48 的回归）。
         // 先交回系统 IMKCandidates（由系统贴着真实插入点画，2.3.28–2.3.34 一直是这么做的），
@@ -362,7 +379,7 @@ open class LingdongInputController: IMKInputController {
         let freshCaret = measuredCaret.flatMap { isValidCaretRect($0) ? $0 : nil }
         let caret: NSRect?
         if compositionWindowKind == .customStrip, let locked = compositionAnchor {
-            if let fresh = freshCaret, StripLayout.shouldReposition(current: locked, next: fresh) {
+            if let fresh = freshCaret, StripLayout.shouldRepositionInComposition(current: locked, next: fresh) {
                 caret = fresh
             } else {
                 caret = locked
@@ -674,6 +691,9 @@ open class LingdongInputController: IMKInputController {
     }
 
     private var hasActiveMarkedText: Bool = false
+    /// 当前组合态文本的 UTF-16 长度（拼音预输入长度）；宿主 markedRange/selectedRange 常报 NSNotFound 时，
+    /// 用它当光标索引去问 firstRect / attributes（系统拼音走的也是“当前组合范围”这条）。
+    private var activeMarkedTextLength: Int = 0
 
     /// 只做数值判定，不碰 AppKit 屏幕查询，可以在后台队列上调用
     private func isSaneCaretRect(_ rect: NSRect) -> Bool {
@@ -711,6 +731,21 @@ open class LingdongInputController: IMKInputController {
     private static var caretInFlight = false
     private static var caretLastUptime: TimeInterval = 0
     private static var caretQueryStarted = false
+    /// 仅在串行 caretQueue 上读写：记住仅靠 attributes 返回光标的宿主，避免重复发 8~10 次无效 XPC。
+    private static var hostProbeCache = HostAttributesProbeCache()
+    private var typingCaretWorkItems: [DispatchWorkItem] = []
+    private var typingCaretGeneration: UInt64 = 0
+    /// 仅在串行 caretQueue 上读写：记录最近一次已拿到有效光标的打字代次，命中后跳过 0.35s 补查。
+    private var lastSucceededTypingGen: UInt64 = 0
+
+    private func cancelTypingCaretRefreshes() {
+        Self.caretLock.lock()
+        let oldItems = typingCaretWorkItems
+        typingCaretWorkItems.removeAll()
+        typingCaretGeneration &+= 1
+        Self.caretLock.unlock()
+        for item in oldItems { item.cancel() }
+    }
 
     /// 准备语音会话时排几次探测：组合态出现前（靠 selectedRange）与出现后（靠 markedRange）
     @objc public static func scheduleVoiceCaretRefresh(delays: [Double] = [0.06, 0.30], forBundle frontBundle: String = "") {
@@ -730,17 +765,45 @@ open class LingdongInputController: IMKInputController {
         scheduleCaretQuery(source: "selection")
     }
 
-    /// 组合态文字更新后调用：候选条要贴在光标下面，而不是跟着鼠标跑
+    /// 组合态文字更新后调用：候选条要贴在光标下面，而不是跟着鼠标跑。
+    /// 2.3.81：去掉每个字母立即查与 4 次轰炸（会把微信 4.2.1 Qt 框压成全 0），改防抖 0.10s 查一次 + 0.35s 补一次；
+    /// 新按键立刻取消旧定时器；0.10s 拿到真值后 0.35s 补查自动跳过。
     @objc public func refreshCaretForTyping() {
         guard self.hasActiveMarkedText else { return }
-        scheduleCaretQuery(source: "typing")
+        let len = self.activeMarkedTextLength
+        Self.caretLock.lock()
+        let oldItems = typingCaretWorkItems
+        typingCaretGeneration &+= 1
+        let gen = typingCaretGeneration
+        let primary = DispatchWorkItem { [weak self] in
+            guard let self = self, self.hasActiveMarkedText, self.activeMarkedTextLength == len else { return }
+            Self.caretLock.lock()
+            let currentGen = self.typingCaretGeneration
+            Self.caretLock.unlock()
+            guard currentGen == gen else { return }
+            self.scheduleCaretQuery(source: "typing", typingGen: gen)
+        }
+        let backup = DispatchWorkItem { [weak self] in
+            guard let self = self, self.hasActiveMarkedText, self.activeMarkedTextLength == len else { return }
+            guard self.lastSucceededTypingGen != gen else { return }
+            Self.caretLock.lock()
+            let currentGen = self.typingCaretGeneration
+            Self.caretLock.unlock()
+            guard currentGen == gen else { return }
+            self.scheduleCaretQuery(source: "typing_delayed", typingGen: gen)
+        }
+        typingCaretWorkItems = [primary, backup]
+        Self.caretLock.unlock()
+        for item in oldItems { item.cancel() }
+        Self.caretQueue.asyncAfter(deadline: .now() + 0.10, execute: primary)
+        Self.caretQueue.asyncAfter(deadline: .now() + 0.35, execute: backup)
     }
 
     /// 限流 + 单飞：同一时刻只有一条宿主查询在路上，够用就不重复问
-    private func scheduleCaretQuery(source: String) {
+    private func scheduleCaretQuery(source: String, typingGen: UInt64 = 0) {
         let now = ProcessInfo.processInfo.systemUptime
         Self.caretLock.lock()
-        let throttled = (now - Self.caretLastUptime) < 0.2 || Self.caretInFlight
+        let throttled = (now - Self.caretLastUptime) < 0.08 || Self.caretInFlight
         if !throttled {
             Self.caretLastUptime = now
             Self.caretInFlight = true
@@ -757,61 +820,150 @@ open class LingdongInputController: IMKInputController {
             imeLog("🕵️ CaretQuery 首条已发出 src=\(source) [\(self.clientBundleId)]")
         }
         let bid = self.clientBundleId
+        let compLen = self.activeMarkedTextLength
         Self.caretQueue.async { [weak self, client] in
             defer {
                 Self.caretLock.lock(); Self.caretInFlight = false; Self.caretLock.unlock()
             }
-            self?.queryCaret(client, bundleId: bid, source: source)
+            self?.queryCaret(client, bundleId: bid, source: source, compositionLength: compLen, typingGen: typingGen)
         }
     }
 
-    /// 只在 caretQueue 上调用：markedRange → selectedRange → 单字符 firstRect。
+    /// 只在 caretQueue 上调用：markedRange → selectedRange → 组合范围 firstRect → attributes。
     /// 宿主 XPC 全在后台；拿到候选矩形后回主线程做屏幕判定与坐标归一，再写盘。
     /// 写出的 JSON 一律声明 space:"appkit" —— 归一化在这里做完，读的一方不许再猜。
     @discardableResult
     private func queryCaret(_ textClient: any IMKTextInput & NSObjectProtocol,
                             bundleId: String,
-                            source: String) -> Bool {
-        var rect = NSRect.zero
-        var via = "marked"
-
-        let marked = textClient.markedRange()
-        var rMarked = NSRect.zero
-        if marked.location != NSNotFound && marked.location < 10_000_000 {
-            rMarked = textClient.firstRect(
-                forCharacterRange: NSRange(location: marked.location, length: 1),
-                actualRange: nil
-            )
-            if isSaneCaretRect(rMarked) { rect = rMarked }
-        }
-
-        let sel = textClient.selectedRange()
-        var rSel = NSRect.zero
-        if !isSaneCaretRect(rect), sel.location != NSNotFound && sel.location < 10_000_000 {
-            rSel = textClient.firstRect(
-                forCharacterRange: NSRange(location: sel.location, length: 0), actualRange: nil
-            )
-            if !isSaneCaretRect(rSel) {
-                rSel = textClient.firstRect(
-                    forCharacterRange: NSRange(location: sel.location, length: 1), actualRange: nil
-                )
-            }
-            if isSaneCaretRect(rSel) { rect = rSel; via = "selection" }
-        }
-
-        // Chromium/Electron 常把 markedRange/selectedRange 报成 NSNotFound，
-        // 但仍实现 attributes(forCharacterIndex:lineHeightRectangle:) —— 老输入法就是用这个定位候选窗的。
-        var rAttr = NSRect.zero
-        if !isSaneCaretRect(rect) {
-            var lineRect = NSRect.zero
-            _ = textClient.attributes(forCharacterIndex: 0, lineHeightRectangle: &lineRect)
-            rAttr = lineRect
-            if isSaneCaretRect(rAttr) { rect = rAttr; via = "attributes" }
-        }
-
+                            source: String,
+                            compositionLength: Int,
+                            typingGen: UInt64 = 0) -> Bool {
         var resolvedBundle = bundleId
         if resolvedBundle.isEmpty {
             resolvedBundle = textClient.bundleIdentifier() ?? ""
+        }
+        let isTyping = (source == "typing" || source == "typing_delayed")
+        let compLen = max(0, compositionLength)
+        let useFastPath = Self.hostProbeCache.shouldUseFastPath(
+            bundleId: resolvedBundle, isTyping: isTyping, compositionLength: compLen
+        )
+
+        var rect = NSRect.zero
+        var via = useFastPath ? "attributes.fast" : "marked"
+        var marked = NSRange(location: NSNotFound, length: 0)
+        var rMarked = NSRect.zero
+        var sel = NSRange(location: NSNotFound, length: 0)
+        var rSel = NSRect.zero
+
+        if !useFastPath {
+            marked = textClient.markedRange()
+            if marked.location != NSNotFound && marked.location < 10_000_000 {
+                rMarked = textClient.firstRect(
+                    forCharacterRange: NSRange(location: marked.location, length: 1),
+                    actualRange: nil
+                )
+                if isSaneCaretRect(rMarked) { rect = rMarked }
+            }
+
+            sel = textClient.selectedRange()
+            if !isSaneCaretRect(rect), sel.location != NSNotFound && sel.location < 10_000_000 {
+                rSel = textClient.firstRect(
+                    forCharacterRange: NSRange(location: sel.location, length: 0), actualRange: nil
+                )
+                if !isSaneCaretRect(rSel) {
+                    rSel = textClient.firstRect(
+                        forCharacterRange: NSRange(location: sel.location, length: 1), actualRange: nil
+                    )
+                }
+                if isSaneCaretRect(rSel) { rect = rSel; via = "selection" }
+            }
+
+            // 微信/Qt 常把 markedRange/selectedRange 报成 NSNotFound，补试 2 个组合范围 firstRect
+            if !isSaneCaretRect(rect) {
+                let probes: [(Int, Int, String)] = compLen > 0
+                    ? [(compLen - 1, 1, "firstRect.comp-1"), (0, compLen, "firstRect.0..comp")]
+                    : [(0, 1, "firstRect.0..1")]
+                for (loc, len, tag) in probes {
+                    let r = textClient.firstRect(
+                        forCharacterRange: NSRange(location: loc, length: len),
+                        actualRange: nil
+                    )
+                    if isSaneCaretRect(r) { rect = r; via = tag; break }
+                }
+            }
+        }
+
+        // Chromium/Electron 与微信 Qt 框常把 markedRange/selectedRange 报成 NSNotFound，
+        // 但实现 attributes(forCharacterIndex:lineHeightRectangle:)；打字态绝不用 index 0（拼音起点）。
+        var rAttr = NSRect.zero
+        var succeededViaAttributes = false
+        if !isSaneCaretRect(rect) {
+            let idxs = StripLayout.attributeProbeIndices(compositionLength: compLen, isTyping: isTyping)
+            for idx in idxs {
+                var lineRect = NSRect.zero
+                _ = textClient.attributes(forCharacterIndex: idx, lineHeightRectangle: &lineRect)
+                rAttr = lineRect
+                if isSaneCaretRect(rAttr) {
+                    rect = rAttr
+                    via = useFastPath ? "attributes[\(idx)].fast" : "attributes[\(idx)]"
+                    succeededViaAttributes = true
+                    break
+                }
+            }
+        }
+
+        let gotSaneRect = isSaneCaretRect(rect)
+        Self.hostProbeCache.recordResult(
+            bundleId: resolvedBundle,
+            usedFastPath: useFastPath,
+            succeededViaAttributes: succeededViaAttributes,
+            succeeded: gotSaneRect
+        )
+        if isTyping && typingGen != 0 && gotSaneRect {
+            self.lastSucceededTypingGen = typingGen
+        }
+        if Self.caretDiagEnabled() {
+            let totalLen = max(0, textClient.length())
+            let comp = max(0, compositionLength)
+            func fr(_ loc: Int, _ len: Int) -> NSRect {
+                guard loc >= 0, loc < 10_000_000 else { return .zero }
+                return textClient.firstRect(
+                    forCharacterRange: NSRange(location: loc, length: len),
+                    actualRange: nil
+                )
+            }
+            func attrRect(_ idx: Int) -> NSRect {
+                guard idx >= 0, idx < 10_000_000 else { return .zero }
+                var lr = NSRect.zero
+                _ = textClient.attributes(forCharacterIndex: idx, lineHeightRectangle: &lr)
+                return lr
+            }
+            let r0_0 = fr(0, 0)
+            let rLen0 = fr(totalLen, 0)
+            let rMarked0 = (marked.location != NSNotFound && marked.location < 10_000_000) ? fr(marked.location, 0) : .zero
+            let rSel0 = (sel.location != NSNotFound && sel.location < 10_000_000) ? fr(sel.location, 0) : .zero
+            let rLast1 = totalLen > 0 ? fr(totalLen - 1, 1) : .zero
+            let rComp0 = comp > 0 ? fr(comp, 0) : .zero
+            let rComp1 = comp > 0 ? fr(comp, 1) : .zero
+            let rCompM1 = comp > 0 ? fr(comp - 1, 1) : .zero
+            let r0Comp = comp > 0 ? fr(0, comp) : .zero
+            let r01 = fr(0, 1)
+            let a0 = attrRect(0)
+            let aLen = attrRect(totalLen)
+            let aMarked = (marked.location != NSNotFound && marked.location < 10_000_000) ? attrRect(marked.location) : .zero
+            let aSel = (sel.location != NSNotFound && sel.location < 10_000_000) ? attrRect(sel.location) : .zero
+            let aLast = totalLen > 0 ? attrRect(totalLen - 1) : .zero
+            let aComp = attrRect(comp)
+            let aCompM1 = comp > 0 ? attrRect(comp - 1) : .zero
+            let a1 = attrRect(1)
+            Self.logCaretDiag(
+                bundle: resolvedBundle, source: source, totalLen: totalLen, compLen: comp,
+                marked: marked, sel: sel,
+                r0_0: r0_0, rLen0: rLen0, rMarked0: rMarked0, rSel0: rSel0, rLast1: rLast1,
+                rComp0: rComp0, rComp1: rComp1, rCompM1: rCompM1, r0Comp: r0Comp, r01: r01,
+                a0: a0, aLen: aLen, aMarked: aMarked, aSel: aSel, aLast: aLast,
+                aComp: aComp, aCompM1: aCompM1, a1: a1
+            )
         }
         Self.logCaretProbe(bundle: resolvedBundle, marked: marked, rMarked: rMarked, sel: sel, rSel: rSel, rAttr: rAttr, chosen: rect, via: via)
 
@@ -826,7 +978,15 @@ open class LingdongInputController: IMKInputController {
                                      width: rect.size.width, height: rect.size.height)
                 if self.isValidCaretRect(flipped) { final = flipped; converted = true }
             }
-            guard self.isValidCaretRect(final) else { return }
+            guard self.isValidCaretRect(final) else {
+                if isTyping && self.hasActiveMarkedText {
+                    self.compositionSawZeroCaret = true
+                }
+                return
+            }
+            if isTyping && self.hasActiveMarkedText {
+                self.compositionSawValidCaret = true
+            }
             var finalBundle = resolvedBundle
             if finalBundle.isEmpty,
                let frontBid = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
@@ -858,7 +1018,12 @@ open class LingdongInputController: IMKInputController {
             if source == "selection" {
                 imeLog("🎙️ VoiceCaret [\(finalBundle)] via \(via): (\(Int(caret.origin.x)), \(Int(caret.origin.y)), h=\(Int(h)))\(converted ? " [quartz→appkit]" : "")")
             }
-            let changed = StripLayout.shouldReposition(current: self.compositionAnchor ?? self.measuredCaret, next: caret)
+            let changed: Bool
+            if self.compositionWindowKind == .customStrip, let locked = self.compositionAnchor {
+                changed = StripLayout.shouldRepositionInComposition(current: locked, next: caret)
+            } else {
+                changed = StripLayout.shouldReposition(current: self.compositionAnchor ?? self.measuredCaret, next: caret)
+            }
             self.measuredCaret = caret
             self.lastValidCaretTimestamp = ProcessInfo.processInfo.systemUptime
             if changed && self.ownsPage && self.compositionWindowKind != .systemCandidates {
@@ -881,6 +1046,29 @@ open class LingdongInputController: IMKInputController {
         imeLog("🕵️ CaretProbe [\(bundle)] marked=\(marked.location)/\(marked.length) rMarked=\(f(rMarked)) sel=\(sel.location)/\(sel.length) rSel=\(f(rSel)) rAttr=\(f(rAttr)) → \(via) chosen=\(f(chosen))")
     }
 
+    /// 临时诊断（2.3.78）：空输入框/组合态缺失时，系统拼音式 firstRect 各候选索引返回什么。
+    /// 只输出数值与几何，不输出任何用户文本。由环境变量 LINGDONG_CARET_DIAG=1 或
+    /// /tmp/lingdong_caret_diag.on 文件开启；定位完成后随下一版删除或默认关闭。
+    private static var lastCaretDiagSig: String = ""
+    private static func logCaretDiag(
+        bundle: String, source: String, totalLen: Int, compLen: Int, marked: NSRange, sel: NSRange,
+        r0_0: NSRect, rLen0: NSRect, rMarked0: NSRect, rSel0: NSRect, rLast1: NSRect,
+        rComp0: NSRect, rComp1: NSRect, rCompM1: NSRect, r0Comp: NSRect, r01: NSRect,
+        a0: NSRect, aLen: NSRect, aMarked: NSRect, aSel: NSRect, aLast: NSRect,
+        aComp: NSRect, aCompM1: NSRect, a1: NSRect
+    ) {
+        func f(_ r: NSRect) -> String { "(\(Int(r.origin.x)),\(Int(r.origin.y)),\(Int(r.size.width)),\(Int(r.size.height)))" }
+        let sig = "\(bundle)|\(source)|\(totalLen)|\(compLen)|\(marked.location),\(marked.length)|\(sel.location),\(sel.length)|\(r0_0)|\(rLen0)|\(rMarked0)|\(rSel0)|\(rLast1)|\(rComp0)|\(rComp1)|\(rCompM1)|\(r0Comp)|\(r01)|\(a0)|\(aLen)|\(aMarked)|\(aSel)|\(aLast)|\(aComp)|\(aCompM1)|\(a1)"
+        guard sig != lastCaretDiagSig else { return }
+        lastCaretDiagSig = sig
+        imeLog("🩺 CaretDiag4 [\(bundle)] src=\(source) len=\(totalLen) comp=\(compLen) marked=\(marked.location)/\(marked.length) sel=\(sel.location)/\(sel.length) r0_0=\(f(r0_0)) rLen0=\(f(rLen0)) rMarked0=\(f(rMarked0)) rSel0=\(f(rSel0)) rLast1=\(f(rLast1)) rComp0=\(f(rComp0)) rComp1=\(f(rComp1)) rCompM1=\(f(rCompM1)) r0Comp=\(f(r0Comp)) r01=\(f(r01)) a0=\(f(a0)) aLen=\(f(aLen)) aMarked=\(f(aMarked)) aSel=\(f(aSel)) aLast=\(f(aLast)) aComp=\(f(aComp)) aCompM1=\(f(aCompM1)) a1=\(f(a1))")
+    }
+
+    private static func caretDiagEnabled() -> Bool {
+        if ProcessInfo.processInfo.environment["LINGDONG_CARET_DIAG"] == "1" { return true }
+        return FileManager.default.fileExists(atPath: "/tmp/lingdong_caret_diag.on")
+    }
+
     /// 方案 D 核心能力 1：向宿主应用光标处推送带下划线的原生未定稿组合态文字（Marked Text）
     @objc public func updateMarkedText(_ text: String) {
         guard let textClient = self.getClient() else {
@@ -888,6 +1076,7 @@ open class LingdongInputController: IMKInputController {
             return
         }
         self.hasActiveMarkedText = !text.isEmpty
+        self.activeMarkedTextLength = text.isEmpty ? 0 : text.utf16.count
         let attrString = NSAttributedString(
             string: text,
             attributes: [

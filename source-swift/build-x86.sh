@@ -31,6 +31,7 @@ swiftc -O -target "$TARGET" \
     "$SCRIPT_DIR/CandidateStrip.swift" \
     "$SCRIPT_DIR/RimeEngine.swift" \
     "$SCRIPT_DIR/SecureInputRecovery.swift" \
+    "$SCRIPT_DIR/ControllerRouting.swift" \
     "$SCRIPT_DIR/LingdongInputController.swift" \
     "$SCRIPT_DIR/IPCBridge.swift" \
     "$SCRIPT_DIR/main.swift"

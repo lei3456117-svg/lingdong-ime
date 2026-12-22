@@ -160,6 +160,7 @@ def test_present_page_falls_back_to_system_candidates_not_mouse():
     i_m = body.find("mouseLocation")
     assert 0 <= i_cw < i_m, "必须先判系统候选窗可用，再退鼠标"
     assert "m.y - 22" in body, "鼠标兜底要落在鼠标下方，别压正文"
+    assert "StripLayout.shouldUseCustomStrip(" in body, "2.3.82：presentPage 必须默认走系统 IMKCandidates（仅 Spotlight/无系统窗才用自绘条）"
 
 
 
@@ -172,6 +173,17 @@ def test_caret_json_enforces_bundle_isolation():
     calc = py.split("def _calc_frame")[1].split("def _cancel_timer")[0]
     assert "bundle_matches(" in calc, "_calc_frame 必须按前台 bundle 校验 caret.json"
     assert "select_anchor_source(" in calc, "_calc_frame 必须走统一 4 级锚点优先级"
+
+def test_typing_caret_refresh_is_debounced_and_fast_path_cached():
+    src = _read(SWIFT)
+    body = _method(src, "refreshCaretForTyping")
+    assert "typingCaretWorkItems" in body and ".cancel()" in body, "打字光标查询必须防抖并取消旧定时器"
+    assert "0.10" in body and "0.35" in body, "打字查询应为 0.10s 防抖 + 0.35s 补查"
+    assert "lastSucceededTypingGen" in body, "0.10s 命中真值后 0.35s 补查应跳过"
+    qbody = _method(src, "queryCaret")
+    assert "hostProbeCache" in qbody, "queryCaret 必须按宿主记住 attributes 快路径以减压 XPC"
+    assert "StripLayout.attributeProbeIndices(" in qbody, "queryCaret 必须走统一 attributeProbeIndices（打字态不含 0）"
+
 
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]

@@ -110,7 +110,11 @@ def _rebuild_compiled_dict(cdict: Dict[str, Any]) -> None:
     tech_terms = cdict.get("technical_terms", {})
 
     _COMPILED_ZH_HOMO_LIST = sorted(
-        [(k, v) for k, v in homophones.items() if k and not re.search(r"[a-zA-Z]", k)],
+        [
+            (k, v)
+            for k, v in homophones.items()
+            if k and not re.search(r"[a-zA-Z]", k) and not _is_polluted_zh_to_pinyin_entry(k, v)
+        ],
         key=lambda x: len(x[0]),
         reverse=True,
     )
@@ -165,26 +169,111 @@ def load_custom_dict() -> Dict[str, Any]:
     return _CACHED_DICT
 
 
+def _is_polluted_zh_to_pinyin_entry(wrong: str, correct: Any) -> bool:
+    """识别「纯中文词 -> 未上屏小写拼音片段」（如 '输入' -> 'li' / '压缩这个图片' -> 'wui' / '输li'）。"""
+    if not isinstance(wrong, str) or not isinstance(correct, str):
+        return False
+    if re.search(r"[A-Za-z]", wrong):
+        return False
+    c = correct.strip()
+    if not c:
+        return False
+    return bool(re.search(r"[a-z]", c) and not re.search(r"[A-Z0-9._+-]", c))
+
+
+def is_valid_learned_correction(wrong_phrase: str, correct_phrase: str) -> bool:
+    """通用入库护栏：拦截未上屏小写拼音碎片与仅偶然共用常见字的长短语错配。"""
+    wrong = wrong_phrase.strip()
+    correct = correct_phrase.strip()
+    if not wrong or not correct or wrong == correct:
+        return False
+    if len(wrong) > 12 or len(correct) > 12:
+        return False
+    # 护栏 1：单字错形一律不学（homophones 是全局子串替换）
+    if len(wrong) < 2:
+        return False
+    # 护栏 2：长度失衡
+    if len(correct) > len(wrong) * 2 + 2:
+        return False
+
+    has_cjk_wrong = bool(re.search(r"[\u4e00-\u9fa5]", wrong))
+    has_ascii_wrong = bool(re.search(r"[A-Za-z]", wrong))
+    has_ascii_correct = bool(re.search(r"[A-Za-z]", correct))
+
+    # 护栏 3A：拦截未上屏小写拼音碎片（如 '输入' -> 'li' / '输li' / '压缩这个图片' -> 'wui'），
+    # 同时放行规范大小写/数字/符号的英文专名转写（如 '派森' -> 'Python', '麦克' -> 'Mac'）。
+    if has_ascii_correct:
+        if has_cjk_wrong and not has_ascii_wrong:
+            if re.search(r"[a-z]", correct) and not re.search(r"[A-Z0-9._+-]", correct):
+                return False
+        elif re.fullmatch(r"[a-z]{1,4}", correct):
+            if difflib.SequenceMatcher(None, wrong.lower(), correct.lower(), autojunk=False).ratio() < 0.5:
+                return False
+        return True
+
+    # 护栏 3B：纯非英文（中文）自动入库 —— 全局子串替换只允许等长原位同音/近音替换，
+    # 杜绝退格删字导致的全局截断（'问题'->'问', '件夹'->'件'）、插字（'饭了'->'晚饭了'）
+    # 或语义换词（'明天开会'->'昨天开会', '我要再确认一下'->'不需要了'）。
+    if not has_ascii_wrong:
+        if len(wrong) != len(correct):
+            return False
+        return all(_same_or_near_sound(a, b) for a, b in zip(wrong, correct))
+
+    return True
+
+
+def extract_backspace_correction(
+    clean_orig: str,
+    current_before: str,
+    n_deleted: int,
+    has_active_marked: bool = False,
+) -> Optional[Tuple[str, str]]:
+    """从输入框退格重打后的上下文中精确对齐提取「旧词 → 新词」对。
+
+    关键约束（按类消除错学）：
+    1. 组合态未上屏或目标包含纯小写拼音后缀（输li / wui）→ 拒绝；
+    2. 优先用 clean_orig[:p] (p>=2) 在 window 末尾附近锚定对齐，绝不从 index 0 瞎对齐；
+    3. 允许被替换旧片段长度受退格次数 n_deleted 约束，杜绝 1 下退格吞整句；
+    4. 仅当整词短小 (2..5 字)、退格全删且盒子几乎只有新词时才放行 p < 2 整词替换。
+    """
+    if not clean_orig or not current_before or n_deleted <= 0 or has_active_marked:
+        return None
+    window = current_before[-80:]
+    max_old = min(8, n_deleted + 2)
+
+    def _looks_like_uncommitted_pinyin(old_part: str, new_part: str) -> bool:
+        if re.search(r"[\u4e00-\u9fa5]", old_part):
+            if re.search(r"[a-z]", new_part) and not re.search(r"[A-Z0-9._+-]", new_part):
+                return True
+        return False
+
+    max_p = min(len(clean_orig) - 1, len(window) - 1)
+    for p in range(max_p, 1, -1):
+        prefix_str = clean_orig[:p]
+        idx = window.rfind(prefix_str)
+        if idx < 0:
+            continue
+        old_tail = clean_orig[p:]
+        new_tail = window[idx + p :]
+        if 1 <= len(old_tail) <= max_old and 1 <= len(new_tail) <= 8 and old_tail != new_tail:
+            if _looks_like_uncommitted_pinyin(old_tail, new_tail):
+                return None
+            return (old_tail, new_tail)
+
+    if 2 <= len(clean_orig) <= 5 and n_deleted >= len(clean_orig) and 1 <= len(window) <= 6 and window != clean_orig:
+        if _looks_like_uncommitted_pinyin(clean_orig, window):
+            return None
+        return (clean_orig, window)
+
+    return None
+
+
 def record_learned_correction(wrong_phrase: str, correct_phrase: str) -> bool:
     """自动成长：将用户通过退格修改纠正的词汇持久化到本地 custom_dict.json 中"""
     global _CACHED_DICT, _CACHED_DICT_MTIME
     wrong = wrong_phrase.strip()
     correct = correct_phrase.strip()
-    if not wrong or not correct or wrong == correct:
-        return False
-    # 限制单次自学词组长度在 1 到 12 字以内，避免误把整句混淆为词对
-    if len(wrong) > 12 or len(correct) > 12:
-        return False
-    # 护栏 1：单字错形一律不学。homophones 是全局子串替换，一条「好 → 某词」
-    # 会把之后所有「好」改坏，而单字改动几乎都是误触退格。
-    if len(wrong) < 2:
-        return False
-    # 护栏 2：长度失衡。新词比原词长一倍还多，通常是读到了另一句话。
-    if len(correct) > len(wrong) * 2 + 2:
-        return False
-    # 护栏 3：新旧毫无共同字符。中译英转写（派森→Python）放行，
-    # 纯中文又无共同字的一律视为读错，例如「张三→李四」。
-    if not re.search(r"[A-Za-z]", correct) and not (set(wrong) & set(correct)):
+    if not is_valid_learned_correction(wrong, correct):
         return False
 
     try:
@@ -197,8 +286,22 @@ def record_learned_correction(wrong_phrase: str, correct_phrase: str) -> bool:
             data["homophones"] = {}
 
         data["homophones"][wrong] = correct
-        with open(DICT_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        import tempfile as _tempfile
+        dict_dir = os.path.dirname(os.path.abspath(DICT_FILE)) or "."
+        os.makedirs(dict_dir, exist_ok=True)
+        fd, tmp_path = _tempfile.mkstemp(prefix=".custom_dict.", suffix=".tmp", dir=dict_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, DICT_FILE)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
         _CACHED_DICT = data
         _CACHED_DICT_MTIME = os.path.getmtime(DICT_FILE)
@@ -1194,14 +1297,16 @@ def _shingles(body: str, n: int = 3):
 
 
 _CHAR_PINYIN = None
+_NEAR_PINYIN = None
 
 
-def _load_char_pinyin():
-    """加载包内字符拼音表（homophone_fix.json 的 chars 段），失败返回空表。"""
-    global _CHAR_PINYIN
-    if _CHAR_PINYIN is not None:
-        return _CHAR_PINYIN
+def _load_pinyin_tables():
+    """加载包内字符拼音表与近音表（homophone_fix.json 的 chars/near 段），失败返回空表。"""
+    global _CHAR_PINYIN, _NEAR_PINYIN
+    if _CHAR_PINYIN is not None and _NEAR_PINYIN is not None:
+        return _CHAR_PINYIN, _NEAR_PINYIN
     table = {}
+    near = {}
     cands = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "homophone_fix.json"),
              os.path.join(RES_DIR, "daemon", "homophone_fix.json"),
              os.path.join(RES_DIR, "homophone_fix.json")]
@@ -1213,10 +1318,19 @@ def _load_char_pinyin():
                 for c, vs in (data.get("chars") or {}).items():
                     if isinstance(vs, list) and vs:
                         table[c] = set(vs)
+                for syl, vs in (data.get("near") or {}).items():
+                    if isinstance(vs, list) and vs:
+                        near[syl] = set(vs)
                 break
         except Exception:
             continue
     _CHAR_PINYIN = table
+    _NEAR_PINYIN = near
+    return table, near
+
+
+def _load_char_pinyin():
+    table, _ = _load_pinyin_tables()
     return table
 
 
@@ -1227,6 +1341,19 @@ def _same_sound(a: str, b: str) -> bool:
     table = _load_char_pinyin()
     pa, pb = table.get(a), table.get(b)
     return bool(pa and pb and (pa & pb))
+
+
+def _same_or_near_sound(a: str, b: str) -> bool:
+    """判断两个字符是否同音或近音（homophone_fix.json 的 near 音节邻表）。"""
+    if a == b:
+        return True
+    table, near = _load_pinyin_tables()
+    pa, pb = table.get(a), table.get(b)
+    if not (pa and pb):
+        return False
+    if pa & pb:
+        return True
+    return any((pb & near.get(sa, ())) or (pa & near.get(sb, ())) for sa in pa for sb in pb)
 
 
 def _homophone_only_edit(text: str, out: str) -> bool:
