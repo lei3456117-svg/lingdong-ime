@@ -1,0 +1,12 @@
+LIBRARY lingdong_tsf
+EXPORTS
+    DllGetClassObject      PRIVATE
+    DllCanUnloadNow        PRIVATE
+    DllRegisterServer      PRIVATE
+    DllUnregisterServer    PRIVATE
+    LingDongVizPreview
+    LingDongModePreview
+    LingDongVoiceProbe
+    LingDongSecureCheck
+    LingDongSecureCheckHwnd
+    LingDongVoiceReviseTest

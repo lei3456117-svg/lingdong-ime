@@ -1,0 +1,23 @@
+﻿#include "resource.h"
+#include "version.h"
+IDI_LINGDONG_TSF ICON "../app.ico"
+1 VERSIONINFO
+FILEVERSION LD_VER_MAJOR,LD_VER_MINOR,LD_VER_PATCH,LD_VER_BUILD
+PRODUCTVERSION LD_VER_MAJOR,LD_VER_MINOR,LD_VER_PATCH,LD_VER_BUILD
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404B0"
+    BEGIN
+      VALUE "CompanyName", "LingDong"
+      VALUE "FileDescription", "LingDong Pinyin TSF IME"
+      VALUE "FileVersion", LD_VER_STR ".0"
+      VALUE "ProductName", "灵动拼音 (TSF)"
+      VALUE "ProductVersion", LD_VER_STR ".0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x804, 1200
+  END
+END

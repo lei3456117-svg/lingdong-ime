@@ -6,3 +6,9 @@
 __pycache__/
 *.pyc
 build/
+*.exe
+*.dll
+*.bin
+*.obj
+*.pdb
+*.pfx
