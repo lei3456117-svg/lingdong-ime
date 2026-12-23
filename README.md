@@ -3,20 +3,20 @@
 灵动是一款面向 **macOS** 与 **Windows** 的离线输入法，将 **拼音输入** 与 **本地大模型语音听写** 集成在同一个输入框中。按住语音键说话（macOS 默认右 Command / 右 Option，Windows 默认右 Alt）、松手定稿，支持本地声纹抗干扰过滤与可选的本地 Qwen 文本润色，断网可用。
 
 - **在线展示与交互演示页**：https://lei3456117-svg.github.io/lingdong-ime/
-- **安装包下载（macOS v2.3.84）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.84
+- **安装包下载（macOS v2.3.85）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.85
 - **安装包下载（Windows v2.9.8）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/win-v2.9.8
 
-> 本仓库以 **GNU GPL-3.0** 协议完整开源 **灵动输入法 macOS v2.3.84** 与 **Windows v2.9.8** 自研源码与构建脚本，并提供产品展示页、使用说明、第三方开源协议声明以及双端安装包下载。
+> 本仓库以 **GNU GPL-3.0** 协议开源 **灵动输入法 macOS（当前仓库源码 `v2.3.84`，`v2.3.85` 源码待同步）** 与 **Windows v2.9.8** 自研源码与构建脚本，并提供产品展示页、使用说明、第三方开源协议声明以及双端安装包下载。
 
 ## 下载
 
-- macOS 前往 [Releases · v2.3.84](https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.84) 下载对应芯片的安装包
+- macOS 前往 [Releases · v2.3.85](https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.85) 下载对应芯片的安装包
 - Windows 前往 [Releases · win-v2.9.8](https://github.com/lei3456117-svg/lingdong-ime/releases/tag/win-v2.9.8) 下载一键安装器
 
 | 平台 / 架构 | 文件名 | 大小 | SHA-256 | 状态 |
 |---|---|---|---|---|
-| macOS Apple Silicon（M 系列） | `LingdongInputMethod-2.3.84-macOS-arm64.pkg` | 930.4 MiB | `c39753be1cdd98f8b07e7b59b968e7874569431bf108ec6fe20387604d6e2a55` | macOS 14.0+；离线验包与冒烟通过（未在本机装机，待 26.5.1 / 14+ 实机复测） |
-| macOS Intel（x86_64） | `LingdongInputMethod-2.3.84-macOS-x86_64.pkg` | 898.0 MiB | `651afdf9d8d2cbeb0a8f47a17a5971b47da88846a4d795fb93e54e43a2776d87` | 测试包，macOS 13.0+（2017+ Intel Mac；仅过 Rosetta 包内测试，未上 Intel 真机 / macOS 13 实测） |
+| macOS Apple Silicon（M 系列） | `LingdongInputMethod-2.3.85-macOS-arm64.pkg` | 930.4 MiB | `6d9919b54a801986a7c15860765908732fc0cf7551a48695e9735ae5d4762c6c` | macOS 14.0+；已在本机装机验证（未在外部 26.5.1 机器复测） |
+| macOS Intel（x86_64） | `LingdongInputMethod-2.3.85-macOS-x86_64.pkg` | 898.0 MiB | `38cab0b6944d733fae5d67ebd089bd24a2fd185e98ed1d30a37d8dd1524b97f3` | 测试包，macOS 13.0+（2017+ Intel Mac；仅过 Rosetta 包内测试，未上 Intel 真机 / macOS 13 实测） |
 | Windows 10 / 11（64 位，含 x64 + x86 宿主） | `LingDongIME-2.9.8-setup.exe` | 881.6 MiB | `b546a4eca9a65c5e8732f345bca97b370fa394f257565b45060ea39b487a2296` | Win11 实机构建签名与自检通过（待全新 Win10/11 机器复测） |
 
 ## 安装方法（macOS）
@@ -35,7 +35,7 @@
 
 - [index.html](index.html)：产品交互演示与功能介绍网页（可在浏览器离线打开，内置短句、连续听写、声纹与拼音演示）。
 - [灵动输入法-产品介绍.md](灵动输入法-产品介绍.md)：完整产品功能与按键说明。
-- [release-notes-2.3.84.md](release-notes-2.3.84.md) / [release-notes-2.9.8-windows.md](release-notes-2.9.8-windows.md)：macOS 与 Windows 版本发布说明。
+- [release-notes-2.3.85.md](release-notes-2.3.85.md) / [release-notes-2.9.8-windows.md](release-notes-2.9.8-windows.md)：macOS 与 Windows 版本发布说明（历史 macOS 说明见 [release-notes-2.3.84.md](release-notes-2.3.84.md)）。
 - `source-python/`：macOS Python 识别、纠错、声纹过滤与更新检查后台源码（GPL-3.0）。
 - `source-swift/`：macOS 原生输入法外壳（InputMethodKit）、Rime 桥接与候选窗源码（GPL-3.0）。
 - `source-windows/`：Windows 原生系统级输入法（C++ TSF）、语音服务、桌面粒子球、悬浮条、设置界面与 Inno Setup 安装脚本源码（GPL-3.0）。
