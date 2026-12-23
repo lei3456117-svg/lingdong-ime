@@ -3,25 +3,25 @@
 灵动是一款面向 **macOS** 与 **Windows** 的离线输入法，将 **拼音输入** 与 **本地大模型语音听写** 集成在同一个输入框中。按住语音键说话（macOS 默认右 Command / 右 Option，Windows 默认右 Alt）、松手定稿，支持本地声纹抗干扰过滤与可选的本地 Qwen 文本润色，断网可用。
 
 - **在线展示与交互演示页**：https://lei3456117-svg.github.io/lingdong-ime/
-- **安装包下载（macOS v2.3.82）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.82
+- **安装包下载（macOS v2.3.84）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.84
 - **安装包下载（Windows v2.9.8）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/win-v2.9.8
 
-> 本仓库提供 **灵动输入法 macOS v2.3.82** 与 **Windows v2.9.8** 自研源码（**GPL-3.0**）、构建与测试脚本、产品展示页、使用说明、第三方组件协议声明及安装包下载。
+> 本仓库提供 **灵动输入法 macOS v2.3.84** 与 **Windows v2.9.8** 安装包下载、产品展示页、使用说明与第三方组件协议声明（当前仓库内 macOS 自研源码为 v2.3.82，2.3.84 改动待另行同步）。
 
 ## 下载
 
-- macOS 前往 [Releases · v2.3.82](https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.82) 下载对应芯片的安装包
+- macOS 前往 [Releases · v2.3.84](https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.84) 下载对应芯片的安装包
 - Windows 前往 [Releases · win-v2.9.8](https://github.com/lei3456117-svg/lingdong-ime/releases/tag/win-v2.9.8) 下载一键安装器
 
 | 平台 / 架构 | 文件名 | 大小 | SHA-256 | 状态 |
 |---|---|---|---|---|
-| macOS Apple Silicon（M 系列） | `LingdongInputMethod-2.3.82-macOS-arm64.pkg` | 930.0 MiB | `38ed14730f2f877162fd94f2de4699e7d72492ba30115cc6927a27f7901c68b3` | 已实机装机验证 |
-| macOS Intel（x86_64） | `LingdongInputMethod-2.3.82-macOS-x86_64.pkg` | 898.8 MiB | `2ed448409e79446fa2a6d515da50c7d8c7123dd1d2bb1e36c9cd3d834d7e8b88` | 测试包（Rosetta 冒烟通过，待 Intel 真机验收） |
+| macOS Apple Silicon（M 系列） | `LingdongInputMethod-2.3.84-macOS-arm64.pkg` | 930.4 MiB | `c39753be1cdd98f8b07e7b59b968e7874569431bf108ec6fe20387604d6e2a55` | macOS 14.0+；离线验包与冒烟通过（未在本机装机，待 26.5.1 / 14+ 实机复测） |
+| macOS Intel（x86_64） | `LingdongInputMethod-2.3.84-macOS-x86_64.pkg` | 898.9 MiB | `86ad58d1f25c5433ab1126ca556e8035edb3c9f382374aa2c965d067b11a9b1d` | 测试包，macOS 14.0+（仅过 Rosetta 包内测试，未上 Intel 真机） |
 | Windows 10 / 11（64 位，含 x64 + x86 宿主） | `LingDongIME-2.9.8-setup.exe` | 881.6 MiB | `b546a4eca9a65c5e8732f345bca97b370fa394f257565b45060ea39b487a2296` | Win11 实机构建签名与自检通过（待全新 Win10/11 机器复测） |
 
 ## 安装方法（macOS）
 
-1. 下载与你 Mac 芯片匹配的 `.pkg` 安装包并双击安装（应用本体已完成本地签名，`.pkg` 外层未做 Apple 公证；若系统拦截，可在「系统设置 → 隐私与安全性」中点击允许打开）。
+1. 下载与你 Mac 芯片匹配的 `.pkg` 安装包并双击安装（应用本体为本地自签 `Lingdong Local Codesign`，`.pkg` 外层未签名且未做 Apple 公证；若系统拦截，可在「系统设置 → 隐私与安全性」中点击允许打开）。
 2. 打开「系统设置 → 键盘 → 文本输入 → 编辑」，添加「灵动输入法」，然后从顶部菜单栏输入法菜单中切换选用。
 3. 首次使用语音听写与跨应用上屏时，按提示授予麦克风权限与辅助功能权限。
 
@@ -35,7 +35,7 @@
 
 - [index.html](index.html)：产品交互演示与功能介绍网页（可在浏览器离线打开，内置短句、连续听写、声纹与拼音演示）。
 - [灵动输入法-产品介绍.md](灵动输入法-产品介绍.md)：完整产品功能与按键说明。
-- [release-notes-2.3.82.md](release-notes-2.3.82.md) / [release-notes-2.9.8-windows.md](release-notes-2.9.8-windows.md)：macOS 与 Windows 版本发布说明。
+- [release-notes-2.3.84.md](release-notes-2.3.84.md) / [release-notes-2.9.8-windows.md](release-notes-2.9.8-windows.md)：macOS 与 Windows 版本发布说明。
 - `source-python/`：macOS Python 识别、纠错、声纹过滤与更新检查后台源码（GPL-3.0）。
 - `source-swift/`：macOS 原生输入法外壳（InputMethodKit）、Rime 桥接与候选窗源码（GPL-3.0）。
 - `source-windows/`：Windows 原生系统级输入法（C++ TSF）、语音服务、桌面粒子球、悬浮条、设置界面与 Inno Setup 安装脚本源码（GPL-3.0）。
