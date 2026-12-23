@@ -4,7 +4,7 @@
 
 ### 本版更新
 
-- **最低系统版本改为 macOS 14.0（修复旧包误含 macOS 27.0 动态库）**：此前 Apple Silicon 安装包配置声明 `LSMinimumSystemVersion = 12.0`，但内置了要求 `macOS 27.0` 的 `librime`/`opencc` 及 `llama`/`ggml` 动态库，导致较旧 macOS 系统无法正常加载输入法。本版将 Apple Silicon 最低支持版本明确设为 **macOS 14.0**，替换为 `macOS 14.0` 编译的依赖库（arm64 全部 159 个、x86_64 全部 95 个 Mach-O 最高 `minos` 均为 `14.0`），并在打包脚本中接入 `scan_minos.py --max 14.0` 门禁。
+- **最低系统版本改为 macOS 14.0（修复旧包误含 macOS 27.0 动态库）**：此前 Apple Silicon 安装包配置声明 `LSMinimumSystemVersion = 12.0`，但内置了要求 `macOS 27.0` 的 `librime`/`opencc` 及 `llama`/`ggml` 动态库，导致较旧 macOS 系统无法正常加载输入法。本版将 Apple Silicon 最低支持版本设为 **macOS 14.0**（arm64 全部 159 个 Mach-O 最高 `minos = 14.0`）；Intel（x86_64）最低支持版本改为 **macOS 13.0**（改用官方 `rime/librime 1.17.0` 通用包单架构 `librime.1.dylib`，`minos = 10.15`，移除 7 个 Homebrew 依赖库，87 个 Mach-O 最高 `minos = 13.0`），并在打包脚本中按架构接入 `scan_minos.py` 门禁。
 - **包含 v2.3.83 及 P0 安全/稳定性修复**（v2.3.83 未单独发布）：
   - 组合键取消统一走会话丢弃语义，禁止误定稿上屏；
   - 定稿与重试前核对焦点锚点、目标应用及密码框状态，焦点读取失败不再放行，发送上屏前再核一次密码框；
@@ -19,7 +19,7 @@
 | 架构 | 文件名 | 大小 | SHA-256 | 说明 |
 |---|---|---|---|---|
 | Apple Silicon（M 系列） | `LingdongInputMethod-2.3.84-macOS-arm64.pkg` | 930.4 MiB | `c39753be1cdd98f8b07e7b59b968e7874569431bf108ec6fe20387604d6e2a55` | macOS 14.0+；已通过离线验包、minos 扫描、包内自检与冒烟测试（**未在本机装机**，待 macOS 26.5.1 / 14+ 实机复测） |
-| Intel（x86_64） | `LingdongInputMethod-2.3.84-macOS-x86_64.pkg` | 898.9 MiB | `86ad58d1f25c5433ab1126ca556e8035edb3c9f382374aa2c965d067b11a9b1d` | 测试包，macOS 14.0+（仅通过 Rosetta 包内测试，未上 Intel 真机） |
+| Intel（x86_64） | `LingdongInputMethod-2.3.84-macOS-x86_64.pkg` | 898.0 MiB | `651afdf9d8d2cbeb0a8f47a17a5971b47da88846a4d795fb93e54e43a2776d87` | 测试包，macOS 13.0+（2017+ Intel Mac；仅通过 Rosetta 包内测试，未上 Intel 真机 / macOS 13 实测） |
 
 ### 安装说明
 

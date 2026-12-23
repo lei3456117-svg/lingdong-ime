@@ -16,7 +16,7 @@
 | 平台 / 架构 | 文件名 | 大小 | SHA-256 | 状态 |
 |---|---|---|---|---|
 | macOS Apple Silicon（M 系列） | `LingdongInputMethod-2.3.84-macOS-arm64.pkg` | 930.4 MiB | `c39753be1cdd98f8b07e7b59b968e7874569431bf108ec6fe20387604d6e2a55` | macOS 14.0+；离线验包与冒烟通过（未在本机装机，待 26.5.1 / 14+ 实机复测） |
-| macOS Intel（x86_64） | `LingdongInputMethod-2.3.84-macOS-x86_64.pkg` | 898.9 MiB | `86ad58d1f25c5433ab1126ca556e8035edb3c9f382374aa2c965d067b11a9b1d` | 测试包，macOS 14.0+（仅过 Rosetta 包内测试，未上 Intel 真机） |
+| macOS Intel（x86_64） | `LingdongInputMethod-2.3.84-macOS-x86_64.pkg` | 898.0 MiB | `651afdf9d8d2cbeb0a8f47a17a5971b47da88846a4d795fb93e54e43a2776d87` | 测试包，macOS 13.0+（2017+ Intel Mac；仅过 Rosetta 包内测试，未上 Intel 真机 / macOS 13 实测） |
 | Windows 10 / 11（64 位，含 x64 + x86 宿主） | `LingDongIME-2.9.8-setup.exe` | 881.6 MiB | `b546a4eca9a65c5e8732f345bca97b370fa394f257565b45060ea39b487a2296` | Win11 实机构建签名与自检通过（待全新 Win10/11 机器复测） |
 
 ## 安装方法（macOS）
