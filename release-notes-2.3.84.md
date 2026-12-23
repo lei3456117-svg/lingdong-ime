@@ -29,5 +29,5 @@
 
 ### 说明
 
-- 本次发布仅上传安装包与更新文档，仓库 `source-python/`、`source-swift/`、`tools/` 暂未同步 2.3.84 改动。
-- 集成的第三方开源组件与预训练模型遵循各自上游协议，详见仓库根目录 [`THIRD_PARTY_NOTICES.md`](https://github.com/lei3456117-svg/lingdong-ime/blob/main/THIRD_PARTY_NOTICES.md)。
+- 仓库 `source-python/`、`source-swift/`、`tools/` 已同步至 `v2.3.84` 对应自研源码与构建脚本（`GNU GPL-3.0`，见根目录 [`LICENSE`](https://github.com/lei3456117-svg/lingdong-ime/blob/main/LICENSE)）。
+- 随包集成的第三方开源组件与预训练模型权重各自遵循其上游原始协议，不由本项目的 GPL-3.0 重新授权，详见仓库根目录 [`THIRD_PARTY_NOTICES.md`](https://github.com/lei3456117-svg/lingdong-ime/blob/main/THIRD_PARTY_NOTICES.md)。

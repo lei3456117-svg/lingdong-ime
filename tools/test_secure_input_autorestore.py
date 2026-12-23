@@ -177,7 +177,8 @@ def test_controller_hooks_wired():
     a_block = ctrl[a:a + 700]
     assert "SecureInputRecoveryMonitor.shared.noteActivated()" in a_block, "activateServer 未接 noteActivated"
     d = ctrl.index("override func deactivateServer")
-    d_block = ctrl[d:d + 1100]
+    d_end = ctrl.index("override func candidates(", d)
+    d_block = ctrl[d:d_end]
     assert "SecureInputRecoveryMonitor.shared.noteDeactivated()" in d_block, "deactivateServer 未接 noteDeactivated"
     main = open(os.path.join(SWIFT_DIR, "main.swift"), encoding="utf-8").read()
     assert "final class SecureInputRecoveryMonitor" in main, "main.swift 缺 SecureInputRecoveryMonitor"

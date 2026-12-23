@@ -104,6 +104,35 @@ do {
     check(got == 1, "同应用多实例优先选中活跃控制器")
 }
 
+// 7) P0-4：高开机时长（+100000s）下，空 bundle 控制器绝不能凭时间戳盖过精确 bundle 匹配
+do {
+    let candidates = [
+        S(index: 0, bundleId: "com.tencent.xinWeChat", isActive: true, isCurrentActive: false, lastActiveTimestamp: 1000.0, hasRecentCaret: false),
+        S(index: 1, bundleId: "", isActive: true, isCurrentActive: true, lastActiveTimestamp: 100000.0, hasRecentCaret: true),
+    ]
+    let got = ControllerRouting.selectBestIndex(candidates: candidates, frontBundle: "com.tencent.xinWeChat")
+    check(got == 0, "P0-4 高 uptime 下精确 bundle 必须始终胜过空 bundle (got=\(String(describing: got)))")
+}
+
+// 8) P0-4：同 bundle 内活跃控制器无论时间戳差多少，必须胜过已失活控制器
+do {
+    let candidates = [
+        S(index: 0, bundleId: "com.tencent.xinWeChat", isActive: true, isCurrentActive: false, lastActiveTimestamp: 500.0, hasRecentCaret: false),
+        S(index: 1, bundleId: "com.tencent.xinWeChat", isActive: false, isCurrentActive: false, lastActiveTimestamp: 50000.0, hasRecentCaret: true),
+    ]
+    let got = ControllerRouting.selectBestIndex(candidates: candidates, frontBundle: "com.tencent.xinWeChat")
+    check(got == 0, "P0-4 同 bundle 内活跃控制器必须胜过失活控制器 (got=\(String(describing: got)))")
+}
+
+// 9) P0-4：无精确匹配时，空 bundle 仍可作为降级兜底
+do {
+    let candidates = [
+        S(index: 0, bundleId: "", isActive: true, isCurrentActive: true, lastActiveTimestamp: 12345.0, hasRecentCaret: false),
+    ]
+    let got = ControllerRouting.selectBestIndex(candidates: candidates, frontBundle: "com.electron.app")
+    check(got == 0, "P0-4 无精确匹配时空 bundle 仍可降级命中")
+}
+
 print(failures == 0 ? "XPC_PANEL_ROUTING_SWIFT_OK" : "XPC_PANEL_ROUTING_SWIFT_FAIL \(failures)")
 exit(failures == 0 ? 0 : 1)
 '''
@@ -135,6 +164,15 @@ def test_swift_controller_routing_behavior():
 def test_controller_wired_and_builds_include_routing():
     ctrl = open(CTRL_SWIFT, encoding="utf-8").read()
     assert "ControllerRouting.selectBestIndex" in ctrl, "bestController 必须调用 ControllerRouting.selectBestIndex"
+    # P0-4: init 不得调用 registerActive 抢占活跃态；deactivateServer 须清 activeClient 且按 compositionOwner 保护全局 Rime；中英文按 bundle 隔离
+    init_idx = ctrl.index("public override init!(server:")
+    init_block = ctrl[init_idx:init_idx + 260]
+    assert "registerInstance(" in init_block and "registerActive(" not in init_block, "init 不得抢占活跃态"
+    deact_idx = ctrl.index("open override func deactivateServer(")
+    deact_block = ctrl[deact_idx:deact_idx + 1700]
+    assert "self.activeClient = nil" in deact_block, "deactivateServer 必须释放 activeClient"
+    assert "ownsComposition" in deact_block and "compositionOwner" in deact_block, "deactivateServer 须按组合态归属清理 Rime"
+    assert "asciiModeByBundle" in ctrl and "effectiveAsciiMode()" in ctrl, "中英文直通态必须按宿主 bundle 隔离"
     for script in ("build.sh", "build-x86.sh"):
         b = open(os.path.join(SWIFT_DIR, script), encoding="utf-8").read()
         assert "ControllerRouting.swift" in b, f"{script} 必须编译 ControllerRouting.swift"

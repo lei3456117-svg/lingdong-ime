@@ -518,6 +518,10 @@ class MacOSPlatformInjector(BasePlatformInjector):
         if not front:
             return None
         pid = front.processIdentifier()
+        try:
+            bundle_id = front.bundleIdentifier() or ""
+        except Exception:
+            bundle_id = ""
         # Hermes may expose a readable caret but reject verified selection replacement.
         # Bind final-only typing to this captured target, not the async app-name cache.
         try:
@@ -526,7 +530,7 @@ class MacOSPlatformInjector(BasePlatformInjector):
             defer_stream = False
         app_elem = _app_services.AXUIElementCreateApplication(pid)
         if not app_elem:
-            return {"pid": pid, "element": None, "window": None}
+            return {"pid": pid, "bundle_id": bundle_id, "element": None, "window": None}
         elem_ref = None
         win_ref = None
         try:
@@ -536,7 +540,7 @@ class MacOSPlatformInjector(BasePlatformInjector):
             win_val = ctypes.c_void_p()
             if _app_services.AXUIElementCopyAttributeValue(app_elem, _ATTR_FOCUSED_WINDOW, ctypes.byref(win_val)) == 0 and win_val.value:
                 win_ref = win_val
-            return {"pid": pid, "element": elem_ref, "window": win_ref,
+            return {"pid": pid, "bundle_id": bundle_id, "element": elem_ref, "window": win_ref,
                     "defer_stream_until_final": defer_stream}
         finally:
             _cf.CFRelease(app_elem)
@@ -567,12 +571,14 @@ class MacOSPlatformInjector(BasePlatformInjector):
             a_elem = anchor.get("element")
             c_win = current.get("window")
             a_win = anchor.get("window")
-            if a_elem and a_win:
+            if a_elem:
                 # 录音开始时能核对到具体控件，就必须继续核对到同一个控件；
                 # 读不到不等于“同一个”，因此这里不放宽。
-                if not (c_elem and c_win):
+                if not c_elem or not _cf.CFEqual(c_elem, a_elem):
                     return False
-                return bool(_cf.CFEqual(c_elem, a_elem) and _cf.CFEqual(c_win, a_win))
+            if a_win:
+                if not c_win or not _cf.CFEqual(c_win, a_win):
+                    return False
             # 应用本身不暴露控件：同应用即可，跨应用仍拒绝。
             return True
         finally:
@@ -811,7 +817,7 @@ class MacOSPlatformInjector(BasePlatformInjector):
                 except Exception:
                     pass
 
-    def insert_text(self, text: str) -> bool:
+    def insert_text(self, text: str, focus_anchor=None) -> bool:
         """A-1：跨输入法语音定稿的 AX 直写（对照微信输入法 insertTextAtSelection）。
 
         仅在宿主没有灵动输入控制器时由上层调用：不走输入法协议，直接把定稿写入
@@ -821,6 +827,8 @@ class MacOSPlatformInjector(BasePlatformInjector):
         if not text:
             return False
         if not self.is_available():
+            return False
+        if focus_anchor is not None and not self.is_focus_anchor_matched(focus_anchor):
             return False
         elem = None
         try:
@@ -947,9 +955,11 @@ class MacOSPlatformInjector(BasePlatformInjector):
                 except Exception:
                     pass
 
-    def insert_text_via_paste(self, text: str) -> bool:
+    def insert_text_via_paste(self, text: str, focus_anchor=None) -> bool:
         """A-1 降级：剪贴板 + 合成 ⌘V（对照微信输入法「复制粘贴」路径），随后尽力还原剪贴板。"""
         if not text or not self.is_available():
+            return False
+        if focus_anchor is not None and not self.is_focus_anchor_matched(focus_anchor):
             return False
         if self._focused_is_secure_field():
             return False
@@ -990,9 +1000,10 @@ class MacOSPlatformInjector(BasePlatformInjector):
         """Legacy unanchored injection is disabled; fail closed."""
         return False
 
-    def get_focused_context(self, max_chars: int = 120) -> Optional[Dict[str, Any]]:
+    def get_focused_context(self, max_chars: int = 120, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
         """
-        获取当前前台应用焦点输入框上下文（读屏补全与环境感知）
+        获取当前前台应用焦点输入框上下文（读屏补全与环境感知）。
+        force_refresh=True 时绕过 0.8s 进程级焦点元素缓存，用于密码框与定稿前安全复核。
         """
         if not self.is_available():
             return None
@@ -1000,7 +1011,7 @@ class MacOSPlatformInjector(BasePlatformInjector):
         app_name = front_app.localizedName() if front_app else ""
         bundle_id = front_app.bundleIdentifier() if front_app else ""
 
-        elem = self._get_focused_element()
+        elem = self._get_focused_element(force_refresh=force_refresh)
         if not elem:
             return {
                 "app_name": app_name,

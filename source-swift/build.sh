@@ -8,6 +8,9 @@ APP_DIR="$BUILD_DIR/$APP_NAME"
 MACOS_DIR="$APP_DIR/Contents/MacOS"
 FRAMEWORKS_DIR="$APP_DIR/Contents/Frameworks"
 RESOURCES_DIR="$APP_DIR/Contents/Resources"
+REPO_DIR="$(dirname "$SCRIPT_DIR")"
+MACOS14_FRAMEWORKS="$REPO_DIR/vendor/macos14/arm64/Frameworks"
+TARGET="arm64-apple-macosx14.0"
 
 # 🔐 代码签名身份：用固定证书签名，TCC 才会把「麦克风/辅助功能」授权记住
 # 原因：adhoc 签名(--sign -)的 designated requirement 是 cdhash，每次重新打包都变，
@@ -29,25 +32,26 @@ cp "$SCRIPT_DIR/Info.plist" "$APP_DIR/Contents/"
 
 # 2. 编译 C 桥接模块
 clang -c -O2 \
-    -target arm64-apple-macosx12.0 \
+    -target "$TARGET" \
     -I/opt/homebrew/opt/librime/include \
     "$SCRIPT_DIR/RimeBridge.c" \
     -o "$BUILD_DIR/RimeBridge.o"
 
-# 3. 复制并打包独立 C++ / Rime 动态库到 Contents/Frameworks/ (彻底脱离 Homebrew 依赖)
-echo "=== 打包独立动态依赖库到 Contents/Frameworks/ ==="
-cp /opt/homebrew/opt/librime/lib/librime.1.dylib "$FRAMEWORKS_DIR/"
-cp /opt/homebrew/opt/glog/lib/libglog.2.dylib "$FRAMEWORKS_DIR/"
-cp /opt/homebrew/opt/yaml-cpp/lib/libyaml-cpp.0.9.dylib "$FRAMEWORKS_DIR/"
-cp /opt/homebrew/opt/gflags/lib/libgflags.2.3.dylib "$FRAMEWORKS_DIR/"
-cp /opt/homebrew/opt/leveldb/lib/libleveldb.1.dylib "$FRAMEWORKS_DIR/"
-cp /opt/homebrew/opt/snappy/lib/libsnappy.1.dylib "$FRAMEWORKS_DIR/"
-cp /opt/homebrew/opt/marisa/lib/libmarisa.0.dylib "$FRAMEWORKS_DIR/"
-cp /opt/homebrew/opt/opencc/lib/libopencc.1.4.dylib "$FRAMEWORKS_DIR/"
+# 3. 使用按 macOS 14 准备的独立动态库，禁止再拷本机 Homebrew 的 27 库
+echo "=== 打包 macOS 14 动态依赖库到 Contents/Frameworks/ ==="
+if [ ! -f "$MACOS14_FRAMEWORKS/librime.1.dylib" ]; then
+    echo "缺少 $MACOS14_FRAMEWORKS/librime.1.dylib，请先运行 tools/fetch_macos14_frameworks.py" >&2
+    exit 1
+fi
+for name in librime.1.dylib libglog.2.dylib libyaml-cpp.0.9.dylib libgflags.2.3.dylib libleveldb.1.dylib libsnappy.1.dylib libmarisa.0.dylib libopencc.1.4.dylib; do
+    test -f "$MACOS14_FRAMEWORKS/$name" || { echo "缺少 $MACOS14_FRAMEWORKS/$name" >&2; exit 1; }
+    cp "$MACOS14_FRAMEWORKS/$name" "$FRAMEWORKS_DIR/$name"
+done
 ln -sf librime.1.dylib "$FRAMEWORKS_DIR/librime.dylib"
 chmod 755 "$FRAMEWORKS_DIR"/*.dylib
 
 for f in "$FRAMEWORKS_DIR"/*.dylib; do
+    [ -L "$f" ] && continue
     base=$(basename "$f")
     install_name_tool -id "@rpath/$base" "$f"
 done
@@ -65,12 +69,13 @@ install_name_tool -change /opt/homebrew/opt/marisa/lib/libmarisa.0.dylib @rpath/
 
 # 对所有动态库单独签名
 for f in "$FRAMEWORKS_DIR"/*.dylib; do
+    [ -L "$f" ] && continue
     codesign --force --sign "$SIGN_ID" "$f"
 done
 
 # 4. 编译 Swift 源文件并链接 librime (@rpath)
 swiftc -O \
-    -target arm64-apple-macosx12.0 \
+    -target "$TARGET" \
     -framework Cocoa \
     -framework InputMethodKit \
     -framework Carbon \
@@ -109,7 +114,6 @@ if [ ! -f "$SCRIPT_DIR/menu_icon.pdf" ]; then
 fi
 cp "$SCRIPT_DIR/menu_icon.pdf" "$RESOURCES_DIR/menu_icon.pdf"
 # 内置同音词库（与 package_dmg.sh 同步；缺源文件直接失败）
-REPO_DIR="$(dirname "$SCRIPT_DIR")"
 if [ ! -f "$REPO_DIR/source-python/custom_dict.json" ]; then
     echo "缺少内置词库源文件: $REPO_DIR/source-python/custom_dict.json" >&2
     exit 1
@@ -118,7 +122,7 @@ cp "$REPO_DIR/source-python/custom_dict.json" "$RESOURCES_DIR/custom_dict.json"
 
 if [ -f "$SCRIPT_DIR/select_ime.swift" ]; then
     mkdir -p "$RESOURCES_DIR/bin"
-    swiftc -O -target arm64-apple-macosx12.0 \
+    swiftc -O -target "$TARGET" \
         -framework AppKit -framework Carbon -framework Foundation \
         -o "$RESOURCES_DIR/bin/select_ime" \
         "$SCRIPT_DIR/select_ime.swift"

@@ -97,6 +97,7 @@ def main() -> int:
         return 0
 
     import os
+    matched_any = False
     for cand in candidates:
         ok, detail = True, []
         for name, rel, is_pkg, code_bytes in items:
@@ -110,10 +111,12 @@ def main() -> int:
             if not same(marshal.loads(code_bytes), compile(src, rel, "exec", optimize=2)):
                 ok = False
                 detail.append(f"{rel}: code object 不一致")
+        if ok:
+            matched_any = True
         print(f"{'MATCH  ' if ok else 'DIFF   '}{cand}")
         for d in detail[:3]:
             print(f"         {d}")
-    return 0
+    return 0 if matched_any else 1
 
 
 if __name__ == "__main__":

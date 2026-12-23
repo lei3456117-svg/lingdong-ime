@@ -7,7 +7,7 @@ WORK="$(cd "$SCRIPT_DIR/.." && pwd)"
 APP="${1:-$WORK/stage/LingdongInputMethod.app}"
 BUILD_DIR="$WORK/build/daemon-x86-bootstrap"
 FW="$APP/Contents/Frameworks"
-TARGET="x86_64-apple-macosx14.0"
+TARGET="x86_64-apple-macosx13.0"
 
 test -d "$FW" || { echo "缺少 Intel 底座 Frameworks：$FW" >&2; exit 1; }
 test -f "$FW/librime.1.dylib" || { echo "缺少 $FW/librime.1.dylib" >&2; exit 1; }

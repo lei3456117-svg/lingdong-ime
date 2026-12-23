@@ -1,9 +1,9 @@
 <!doctype html>
 <!--
-  灵动输入法（Lingdong Input Method）macOS 2.3.84 / Windows 2.9.8 产品展示与下载页
+  灵动输入法（Lingdong Input Method）macOS 2.3.84 / Windows 2.9.8 开源展示与下载页
   Copyright (c) 2026 @lei3456117-svg (X: @Jonworklei).
-  说明：本页面与产品说明文档著作权归开发者 @lei3456117-svg 所有；
-  安装包集成之第三方开源组件与模型（Rime / 雾凇拼音、sherpa-onnx / Zipformer / SenseVoice / Silero VAD / 3D-Speaker、Qwen2.5-0.5B 等）各自遵循原项目开源协议与分发条款（见 THIRD_PARTY_NOTICES.md）。
+  开源协议：本仓库自研源码与构建脚本以 GNU GPL-3.0 开源发布（见 LICENSE）；
+  随包集成之第三方开源组件、词库与预训练模型权重（Rime / 雾凇拼音、sherpa-onnx / Zipformer / SenseVoice / Silero VAD / 3D-Speaker、Qwen2.5-0.5B 等）各自遵循上游原始协议（见 THIRD_PARTY_NOTICES.md）。
 -->
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -508,7 +508,7 @@ details p{padding:0 0 16px;border-top:1px solid #eef1f6;padding-top:12px}
   margin-bottom:8px;
 }
 .road>strong::after{
-  content:"MAC 2.3.84 · WIN 2.9.8";
+  content:"GNU GPL-3.0";
   font:600 11.5px/1 var(--mono);
   color:var(--accent-ink);
   background:var(--accent-soft);
@@ -730,7 +730,7 @@ button:active{transform:translateY(1px)}
       <a href="#features">功能</a>
       <a href="#voiceprint">声纹</a>
       <a href="#contact">联系</a>
-      <a class="nav-pill" href="#release">下载与声明 ↘</a>
+      <a class="nav-pill" href="#release">下载与开源 ↘</a>
     </nav>
   </header>
 </div>
@@ -741,7 +741,7 @@ button:active{transform:translateY(1px)}
         <div class="eyebrow hero-badge"><i aria-hidden="true"></i>LINGDONG / MACOS &amp; WINDOWS INPUT METHOD</div>
         <h1>按住说话，<br><em>松手成句。</em></h1>
         <p class="lead">灵动是一款内置大模型的离线输入法，现已支持 macOS 与 Windows。断网也能本地听写：按住说一句，松手后，内置千问模型可以帮你去掉多余的口头语；遇到容易听错的人名，直接用拼音补上。macOS 2.3.84 与 Windows 2.9.8 安装包均已在 GitHub 发布。</p>
-        <p class="specs" aria-label="核心规格"><span>LOCAL ASR + LLM</span><i>·</i><span>本机声纹抗干扰</span><i>·</i><span>雾凇拼音词库</span><i>·</i><span>MACOS 2.3.84 · WIN 2.9.8</span></p>
+        <p class="specs" aria-label="核心规格"><span>LOCAL ASR + LLM</span><i>·</i><span>本机声纹抗干扰</span><i>·</i><span>雾凇拼音词库</span><i>·</i><span>GPL-3.0 开源</span></p>
         <div class="cta-row">
           <a class="jump" href="#features">看看文字是怎么写出来的 ↓</a>
           <a class="jump-sec" href="#release">下载与版本说明</a>
@@ -875,9 +875,9 @@ button:active{transform:translateY(1px)}
 
   <section class="section" id="release">
     <div class="sec-head">
-      <div class="eyebrow sec-tag">04 / RELEASE &amp; NOTICES</div>
-      <h2>版本下载与<br>第三方开源声明</h2>
-      <p class="sub">macOS · 2.3.84 &amp; Windows · 2.9.8（GitHub Releases 已发布）</p>
+      <div class="eyebrow sec-tag">04 / RELEASE &amp; LICENSE</div>
+      <h2>版本下载与<br>开源协议声明</h2>
+      <p class="sub">macOS · 2.3.84 &amp; Windows · 2.9.8（GPL-3.0 开源 · GitHub Releases 已发布）</p>
     </div>
     <div class="versions">
       <div class="platform-grid">
@@ -903,11 +903,11 @@ button:active{transform:translateY(1px)}
         <p>下载并双击 <code>LingDongIME-2.9.8-setup.exe</code>（需管理员权限；自签名证书若触发 SmartScreen 提示，点「更多信息 → 仍要运行」）。安装器约 30 秒自动注册 64 位 + 32 位 TSF 组件并启动悬浮条与语音服务，<strong>无需重启电脑</strong>（安装前已打开的旧窗口关闭重开即可生效）。按 <kbd>Win</kbd>+<kbd>空格</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd> 切换到「灵动拼音」，等待约 10 秒加载模型后按住<strong>右 Alt</strong> 即可说话；2.9.4+ 老用户直接覆盖安装，保留设置与声纹。</p>
       </details>
       <div class="road">
-        <strong>GitHub 发布与协议声明</strong>
-        <p>灵动输入法 <strong>macOS 2.3.84</strong> 与 <strong>Windows 2.9.8</strong> 安装包均已通过 <a href="https://github.com/lei3456117-svg/lingdong-ime/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> 公开发布（仓库：<a href="https://github.com/lei3456117-svg/lingdong-ime" target="_blank" rel="noopener noreferrer">github.com/lei3456117-svg/lingdong-ime</a>）。本仓库以 <strong>GPL-3.0</strong> 协议公开两端自研源码、构建安装脚本、产品展示网页、使用说明与第三方组件声明：</p>
+        <strong>GitHub 开源发布与协议声明</strong>
+        <p>灵动输入法 <strong>macOS 2.3.84</strong> 与 <strong>Windows 2.9.8</strong> 自研源码与安装包均已通过 <a href="https://github.com/lei3456117-svg/lingdong-ime" target="_blank" rel="noopener noreferrer">GitHub 仓库</a> 与 <a href="https://github.com/lei3456117-svg/lingdong-ime/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> 公开发布，许可边界说明如下：</p>
         <ul>
-          <li><strong>自研源码许可（GPL-3.0）：</strong>灵动输入法 macOS（仓库源码当前为 v2.3.82，2.3.84 待同步）与 Windows 2.9.8 自研源码、构建脚本、产品文档与本展示网页版权归开发者 <strong>@lei3456117-svg（X: @Jonworklei）</strong> 所有，自研源码按 <code>GPL-3.0</code>（见 <code>LICENSE</code>）开源发布；派生或再分发请保留原作者署名并继续以 GPL-3.0 开放源码。</li>
-          <li><strong>第三方组件与模型边界：</strong>集成的第三方引擎、模型权重与词库（Rime / <code>librime</code>、雾凇拼音 <code>rime-ice</code>、<code>sherpa-onnx</code>、Zipformer、SenseVoice、Silero VAD、3D-Speaker、<code>Qwen2.5-0.5B-Instruct</code> 等）各自遵循其原开源协议与分发条款（详见 <code>THIRD_PARTY_NOTICES.md</code> 与 <code>LICENSES/GPL-3.0.txt</code>）。</li>
+          <li><strong>自研源码与构建脚本（GPL-3.0）：</strong>灵动输入法 macOS 2.3.84 与 Windows 2.9.8 自研源码（<code>source-python/</code>、<code>source-swift/</code>、<code>source-windows/</code>、<code>tools/</code>）、产品文档与本展示网页版权归开发者 <strong>@lei3456117-svg（X: @Jonworklei）</strong> 所有，自研源码与构建脚本按 <code>GNU GPL-3.0</code>（见根目录 <code>LICENSE</code>）开源发布；基于本仓库的派生或再分发请保留原作者署名并继续以 GPL-3.0 开放对应源码。</li>
+          <li><strong>第三方组件与模型权重边界：</strong>随包集成的第三方引擎、词库与预训练模型权重（Rime / <code>librime</code> 为 BSD-3-Clause、雾凇拼音 <code>rime-ice</code> 为 GPL-3.0、<code>sherpa-onnx</code> / Zipformer / 3D-Speaker / <code>Qwen2.5-0.5B-Instruct</code> 为 Apache-2.0、Silero VAD / <code>llama-cpp-python</code> 为 MIT、<code>SenseVoiceSmall</code> 权重遵循 <em>FunASR Model Open Source License Agreement v1.1</em> 等）各自遵循其上游原始协议，不由本项目的 GPL-3.0 重新授权（详见 <code>THIRD_PARTY_NOTICES.md</code>）。</li>
           <li><strong>本地隐私隔离：</strong>公开仓库与 <code>.pkg</code> / <code>.exe</code> 安装包均不包含个人声纹档案、输入历史、本机私有词库或签名私钥；语音识别、声纹比对与文本润色均在本机离线完成。macOS 版唯一的联网行为是「检查更新」（只读 GitHub 公开 Releases API，不上传任何本机数据）；Windows 版全程本地离线运行。</li>
         </ul>
         <div class="links">
@@ -937,7 +937,7 @@ button:active{transform:translateY(1px)}
 </main>
 <footer class="footline">
   <span>灵动输入法　LINGDONG</span>
-  <span>Copyright © 2026 @lei3456117-svg · macOS 2.3.84 · Windows 2.9.8 · Third-Party Notices</span>
+  <span>Copyright © 2026 @lei3456117-svg · GPL-3.0 · macOS 2.3.84 · Windows 2.9.8</span>
 </footer>
 <script>
 'use strict';

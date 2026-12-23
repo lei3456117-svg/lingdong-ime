@@ -1,13 +1,16 @@
-"""同音替换逻辑回归：候选生成 + 替换范围 + 守卫条件。"""
+#!/usr/bin/env python3
+"""同音护栏回归：直接测 text_refiner 现在真正在用的函数。"""
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "source-python"))
-import homophone_fix as hf  # noqa: E402
+import text_refiner as tr  # noqa: E402
 
 fails = []
+CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
 def check(label, ok, detail=""):
@@ -16,39 +19,28 @@ def check(label, ok, detail=""):
         fails.append(label)
 
 
-def u16(s):
-    return len(s.encode("utf-16-le")) // 2
+tr._CHAR_PINYIN = None
+tr._NEAR_PINYIN = None
+table, near = tr._load_pinyin_tables()
+check("拼音表已加载", len(table) > 300 and len(near) > 100, f"chars={len(table)} near={len(near)}")
+check("表内只含汉字", all(len(k) == 1 and CJK.match(k) for k in list(table)[:500]))
 
+check("「书」与「输」同音", tr._same_sound("书", "输"))
+check("「测」与「策」同音", tr._same_sound("测", "策"))
+check("「写」与「洗」不同音", not tr._same_sound("写", "洗"))
+check("「写」与「洗」是近音", tr._same_or_near_sound("写", "洗"))
+check("「写」与「猫」不是近音", not tr._same_or_near_sound("写", "猫"))
+check("「有」与「也」不同音", not tr._same_sound("有", "也"))
 
-c = hf.candidates("写")
-check("「写」的候选含「洗」", "洗" in c, str(c))
-check("候选不超过 21 个且无重复", len(c) <= 21 and len(set(c)) == len(c), f"{len(c)}")
+check("同音替换+标点修正可接受", tr._homophone_only_edit("测试一下", "策试一下。"))
+check("非同音改字拒绝", not tr._homophone_only_edit("我也没有", "我有没有"))
+check("增字拒绝", not tr._homophone_only_edit("你好", "你好啊"))
+check("语序对调拒绝", not tr._homophone_only_edit("会挡住拼音", "拼音会挡住"))
+check("纯英文不当同音正文", tr._homophone_only_edit("hello", "hello"))
+check("空串不处理", tr._homophone_only_edit("", ""))
 
-c2 = hf.candidates("洗")
-check("「洗」的候选含「写」", "写" in c2, str(c2))
-
-p = hf.plan_fix("写")
-check("单词替换：标签与替换长度", p and p["labels"][0] in c and p["replace_len"] == 1, str(p and p["replace_len"]))
-check("单词替换：整句拼装", p and all(it.startswith(lbl) for it, lbl in zip(p["items"], p["labels"])), str(p and p["items"][:2]))
-
-p2 = hf.plan_fix("他写。")
-check("带标点：替换范围含句尾标点", p2 and p2["replace_len"] == u16("写。"), str(p2 and p2["replace_len"]))
-check("带标点：前缀保留", p2 and p2["items"][0] == "他" + p2["labels"][0] + "。", str(p2 and p2["items"][0]))
-
-check("纯英文不处理", hf.plan_fix("hello") is None)
-check("空串不处理", hf.plan_fix("") is None)
-check("标点结尾仍能定位汉字", hf.plan_fix("写完，") is not None)
-
-# 人工改正 → 双字规则
-r = hf.bigram_rules("我去写衣服", "我去洗衣服")
-check("单字改法拆成双字规则", r == {"写衣": "洗衣"} or r == {"去写": "去洗", "写衣": "洗衣"}, str(r))
-check("多字差异不产双字规则", hf.bigram_rules("写衣服", "洗裤子") == {})
-check("长度不同不产规则", hf.bigram_rules("写衣服", "洗衣服了") == {})
-check("相同文本不产规则", hf.bigram_rules("洗衣服", "洗衣服") == {})
-
-table = hf.load_table()
-check("词表结构完整", set(table) == {"chars", "syl", "near"} and len(table["syl"]) > 300)
-check("表内只含汉字", all(len(k) == 1 and hf.CJK.match(k) for k in list(table["chars"])[:500]))
+raw = json.loads((ROOT / "source-python" / "homophone_fix.json").read_text(encoding="utf-8"))
+check("词表结构完整", set(raw) >= {"chars", "syl", "near"} and len(raw["syl"]) > 300)
 
 print(f"\n{'HOMOPHONE_OK' if not fails else 'HOMOPHONE_FAIL'}  (失败 {len(fails)} 项)")
 sys.exit(1 if fails else 0)

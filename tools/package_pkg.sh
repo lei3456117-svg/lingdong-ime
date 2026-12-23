@@ -8,7 +8,7 @@
 # 用法：
 #   tools/package_pkg.sh <arm64|x86_64> [--rebuild | --from-app <LingdongInputMethod.app>]
 # 可选环境变量：
-#   LINGDONG_SIGN_ID       .app 签名证书名（默认 -，即 ad-hoc 签名）
+#   LINGDONG_SIGN_ID       .app 签名证书名（默认 Lingdong Local Codesign）
 #   LINGDONG_PKG_SIGN_ID   .pkg 签名证书名（如 Developer ID Installer，留空则产出未签名 .pkg）
 set -euo pipefail
 
@@ -39,9 +39,11 @@ done
 case "$ARCH" in
   arm64)
     ARCH_LABEL="Apple 芯片 (M 系列)"
+    MINOS_MAX="14.0"
     ;;
   x86_64)
     ARCH_LABEL="Intel 芯片"
+    MINOS_MAX="13.0"
     ;;
   *)
     echo "未知架构: $ARCH（仅支持 arm64 或 x86_64）" >&2
@@ -52,36 +54,37 @@ esac
 VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/source-swift/Info.plist")"
 STAGE_APP="$ROOT/build/pkg-$ARCH/stage/LingdongInputMethod.app"
 PKG="$ROOT/灵动输入法-$VER-macOS-$ARCH.pkg"
+CUR_STAMP="$(python3 "$ROOT/tools/source_stamp.py" "$ROOT")"
 
 verify_app_bundle() {
   local app="$1"
+  local stamp="${2:-}"
   test -d "$app" || return 1
-  local app_ver
-  app_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)"
-  [ "$app_ver" = "$VER" ] || return 1
-  test -f "$app/Contents/Resources/daemon/app_native_d.py" || return 1
-  [ "$(stat -f%z "$app/Contents/Resources/daemon/app_native_d.py")" = "187" ] || return 1
-  test -f "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" || return 1
-  test -f "$app/Contents/Resources/InfoPlist.strings" || return 1
   test -f "$app/Contents/Resources/menu_icon.pdf" || return 1
-  test -f "$app/Contents/Resources/custom_dict.json" || return 1
-  /usr/bin/lipo -verify_arch "$ARCH" "$app/Contents/MacOS/LingdongInputMethod" >/dev/null 2>&1 || return 1
-  /usr/bin/lipo -verify_arch "$ARCH" "$app/Contents/Resources/bin/select_ime" >/dev/null 2>&1 || return 1
-  /usr/bin/codesign --verify --deep --strict "$app" >/dev/null 2>&1 || return 1
+  if [ -n "$stamp" ]; then
+    python3 "$ROOT/tools/verify_bundle.py" verify "$app" --arch "$ARCH" --version "$VER" --stamp "$stamp"
+  else
+    python3 "$ROOT/tools/verify_bundle.py" verify "$app" --arch "$ARCH" --version "$VER"
+  fi
+  bash "$ROOT/tools/check_app_payload.sh" "$app"
+  python3 "$ROOT/tools/scan_minos.py" "$app" --arch "$ARCH" --max "$MINOS_MAX"
 }
 
 SRC_APP=""
 if [ "$MODE" = "from-app" ]; then
   SRC_APP="$FROM_APP"
-  verify_app_bundle "$SRC_APP" || { echo "指定 .app 未通过校验（版本/架构/187B壳/签名）: $SRC_APP" >&2; exit 1; }
-elif [ "$MODE" = "reuse" ] && verify_app_bundle "$STAGE_APP"; then
-  echo "复用已验签的 $VER ($ARCH) stage: $STAGE_APP"
-  SRC_APP="$STAGE_APP"
-else
-  echo "stage 不存在、版本不匹配或指定 --rebuild，先刷新 $ARCH stage..."
+  verify_app_bundle "$SRC_APP" "" || { echo "指定 .app 未通过校验（版本/架构/资源/187B壳/签名）: $SRC_APP" >&2; exit 1; }
+elif [ "$MODE" = "rebuild" ]; then
+  echo "指定 --rebuild，刷新 $ARCH stage..."
   "$ROOT/tools/package_dmg.sh" "$ARCH"
   SRC_APP="$STAGE_APP"
-  verify_app_bundle "$SRC_APP" || { echo "重建后 stage 校验失败: $SRC_APP" >&2; exit 1; }
+  verify_app_bundle "$SRC_APP" "$CUR_STAMP" || { echo "重建后 stage 校验失败: $SRC_APP" >&2; exit 1; }
+elif [ -d "$STAGE_APP" ] && verify_app_bundle "$STAGE_APP" "$CUR_STAMP"; then
+  echo "源码指纹一致，复用已验签的 $VER ($ARCH) stage: $STAGE_APP"
+  SRC_APP="$STAGE_APP"
+else
+  echo "ERROR: stage 缺失、校验失败或源码已变更，拒绝复用旧 stage（请传 --rebuild 重建）。" >&2
+  exit 1
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ld-pkg-$ARCH.XXXXXX")"
@@ -123,10 +126,23 @@ set -u
 LOG="/tmp/lingdong-pkg-install.log"
 {
   echo "=== [preinstall] $(date '+%Y-%m-%d %H:%M:%S') uid=$(id -u) ==="
-  /usr/bin/pkill -f '/Library/Input Methods/LingdongInputMethod.app/Contents/MacOS/LingdongInputMethod' 2>/dev/null || true
-  /usr/bin/pkill -f '/Library/Input Methods/LingdongInputMethod.app/Contents/Resources/daemon/app_native_d.py' 2>/dev/null || true
+  /bin/ps -axo pid=,command= | while read -r p_pid p_cmd; do
+    case "$p_cmd" in
+      "/Library/Input Methods/LingdongInputMethod.app/Contents/MacOS/LingdongInputMethod"*|\
+      *"/Library/Input Methods/LingdongInputMethod.app/Contents/Resources/daemon/app_native_d.py"*)
+        /bin/kill -TERM "$p_pid" 2>/dev/null || true
+        ;;
+    esac
+  done
   /bin/sleep 0.5
-  /usr/bin/pkill -9 -f '/Library/Input Methods/LingdongInputMethod.app' 2>/dev/null || true
+  /bin/ps -axo pid=,command= | while read -r p_pid p_cmd; do
+    case "$p_cmd" in
+      "/Library/Input Methods/LingdongInputMethod.app/Contents/MacOS/LingdongInputMethod"*|\
+      *"/Library/Input Methods/LingdongInputMethod.app/Contents/Resources/daemon/app_native_d.py"*)
+        /bin/kill -KILL "$p_pid" 2>/dev/null || true
+        ;;
+    esac
+  done
 
   # 仅清理旧程序本体，绝不触碰任何用户的 ~/Library/Application Support/LingdongIME（声纹与词库）
   TARGET="/Library/Input Methods/LingdongInputMethod.app"
@@ -332,33 +348,13 @@ test -x "$EXP_COMP/Scripts/postinstall"
 /bin/bash -n "$EXP_COMP/Scripts/preinstall"
 /bin/bash -n "$EXP_COMP/Scripts/postinstall"
 
-EXP_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$EXP_APP/Contents/Info.plist")"
-[ "$EXP_VER" = "$VER" ] || { echo "版本不一致: $EXP_VER != $VER" >&2; exit 1; }
-[ "$(stat -f%z "$EXP_APP/Contents/Resources/daemon/app_native_d.py")" = "187" ] || { echo "引导壳不是 187B" >&2; exit 1; }
-/usr/bin/plutil -lint "$EXP_APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" >/dev/null
-/usr/bin/plutil -lint "$EXP_APP/Contents/Resources/InfoPlist.strings" >/dev/null
+STAMP_ARG=""
+if [ "$MODE" != "from-app" ]; then
+  STAMP_ARG="$CUR_STAMP"
+fi
+verify_app_bundle "$EXP_APP" "$STAMP_ARG"
+python3 "$ROOT/tools/verify_bundle.py" compare "$SRC_APP" "$EXP_APP"
 test -f "$EXP_APP/Contents/Resources/menu_icon.pdf" || { echo "包内缺少 menu_icon.pdf" >&2; exit 1; }
-test -f "$EXP_APP/Contents/Resources/custom_dict.json" || { echo "包内缺少 custom_dict.json" >&2; exit 1; }
-/usr/bin/lipo -verify_arch "$ARCH" "$EXP_APP/Contents/MacOS/LingdongInputMethod"
-/usr/bin/lipo -verify_arch "$ARCH" "$EXP_APP/Contents/Resources/bin/select_ime"
-/usr/bin/codesign --verify --deep --strict "$EXP_APP"
-
-# 核对核心二进制与 .so 哈希和 stage 完全一致
-for rel in \
-  "Contents/MacOS/LingdongInputMethod" \
-  "Contents/Resources/bin/select_ime" \
-  "Contents/Resources/daemon/app_native_d.py"
-do
-  h1="$(/usr/bin/shasum -a 256 "$SRC_APP/$rel" | awk '{print $1}')"
-  h2="$(/usr/bin/shasum -a 256 "$EXP_APP/$rel" | awk '{print $1}')"
-  [ "$h1" = "$h2" ] || { echo "哈希不一致 ($rel): $h1 != $h2" >&2; exit 1; }
-done
-SRC_SO="$(ls "$SRC_APP"/Contents/Resources/daemon/lingdong_runtime.*.so | head -n 1)"
-EXP_SO="$(ls "$EXP_APP"/Contents/Resources/daemon/lingdong_runtime.*.so | head -n 1)"
-[ "$(/usr/bin/shasum -a 256 "$SRC_SO" | awk '{print $1}')" = "$(/usr/bin/shasum -a 256 "$EXP_SO" | awk '{print $1}')" ] || {
-  echo "加密 .so 哈希不一致" >&2
-  exit 1
-}
 
 # 确认解包后无 0600 不可读资源文件
 UNREADABLE="$(find "$EXP_APP" ! -perm -0004 -type f 2>/dev/null | head -n 5 || true)"

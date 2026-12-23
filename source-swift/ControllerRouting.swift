@@ -47,7 +47,9 @@ public enum ControllerRouting {
 
     public static func selectBestIndex(candidates: [Snapshot], frontBundle: String) -> Int? {
         var bestIdx: Int?
-        var bestScore: Double = -1e18
+        // 严格分级元组比较：(matchTier, activeTier, currentActiveTier, recentCaretTier, lastActiveTimestamp)
+        // 绝不把 systemUptime 秒数与匹配加分直接相加，避免运行数十分钟后空 bundle 凭时间戳盖过精确 bundle 匹配。
+        var bestKey: (Int, Int, Int, Int, TimeInterval)?
 
         for c in candidates {
             let cid = c.bundleId
@@ -62,26 +64,33 @@ public enum ControllerRouting {
                 continue
             }
 
-            var score: Double = c.lastActiveTimestamp
+            let matchTier: Int
             if isActiveHostedPanel {
-                score += 700.0
+                matchTier = 3
             } else if !frontBundle.isEmpty && cid == frontBundle {
-                score += 500.0
-            } else if cid.isEmpty {
-                score -= 200.0
-            }
-            if c.isActive {
-                score += 100.0
-            }
-            if c.isCurrentActive {
-                score += 50.0
-            }
-            if c.hasRecentCaret {
-                score += 80.0
+                matchTier = 2
+            } else if frontBundle.isEmpty && !cid.isEmpty {
+                matchTier = 2
+            } else {
+                // cid.isEmpty：仅作无精确匹配时的降级兜底，层级永远低于精确匹配
+                matchTier = 1
             }
 
-            if score > bestScore {
-                bestScore = score
+            let key = (
+                matchTier,
+                c.isActive ? 1 : 0,
+                c.isCurrentActive ? 1 : 0,
+                c.hasRecentCaret ? 1 : 0,
+                c.lastActiveTimestamp
+            )
+
+            if let cur = bestKey {
+                if key > cur {
+                    bestKey = key
+                    bestIdx = c.index
+                }
+            } else {
+                bestKey = key
                 bestIdx = c.index
             }
         }

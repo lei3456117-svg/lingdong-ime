@@ -6,7 +6,7 @@
 - **安装包下载（macOS v2.3.84）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/v2.3.84
 - **安装包下载（Windows v2.9.8）**：https://github.com/lei3456117-svg/lingdong-ime/releases/tag/win-v2.9.8
 
-> 本仓库提供 **灵动输入法 macOS v2.3.84** 与 **Windows v2.9.8** 安装包下载、产品展示页、使用说明与第三方组件协议声明（当前仓库内 macOS 自研源码为 v2.3.82，2.3.84 改动待另行同步）。
+> 本仓库以 **GNU GPL-3.0** 协议完整开源 **灵动输入法 macOS v2.3.84** 与 **Windows v2.9.8** 自研源码与构建脚本，并提供产品展示页、使用说明、第三方开源协议声明以及双端安装包下载。
 
 ## 下载
 
@@ -40,8 +40,13 @@
 - `source-swift/`：macOS 原生输入法外壳（InputMethodKit）、Rime 桥接与候选窗源码（GPL-3.0）。
 - `source-windows/`：Windows 原生系统级输入法（C++ TSF）、语音服务、桌面粒子球、悬浮条、设置界面与 Inno Setup 安装脚本源码（GPL-3.0）。
 - `tools/`：macOS 构建、打包、冒烟与回归测试脚本（GPL-3.0）。
-- [LICENSE](LICENSE)：本仓库自研源码许可协议（GPL-3.0）。
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)：集成第三方开源引擎、词库与模型的协议声明。
+- [LICENSE](LICENSE)：本仓库自研源码与构建脚本许可协议（GNU GPL-3.0）。
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：随包集成的第三方开源引擎、词库与预训练模型的协议归属声明。
+
+## 开源协议与适用边界
+
+- **自研源码与构建脚本（GPL-3.0）**：本仓库内的 macOS（`v2.3.84`）与 Windows（`v2.9.8`）自研源码（`source-python/`、`source-swift/`、`source-windows/`、`tools/`）以 [GNU General Public License v3.0（GPL-3.0）](LICENSE) 开源发布。基于本仓库的修改或再分发须保留原作者署名，并继续按 GPL-3.0 公开对应源码。
+- **第三方组件与预训练模型边界**：安装包内集成的第三方开源库、词库与预训练模型权重（例如 `librime` 为 BSD-3-Clause、`rime-ice` 为 GPL-3.0、`SenseVoiceSmall` 权重遵循 FunASR Model Open Source License Agreement v1.1、`Qwen2.5-0.5B-Instruct` 为 Apache-2.0 等）各自遵循其上游原协议，不由本项目的 GPL-3.0 重新授权，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 隐私与安全声明
 

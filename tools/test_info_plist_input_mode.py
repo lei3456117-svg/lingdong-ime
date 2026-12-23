@@ -15,6 +15,7 @@ def test_info_plist_has_component_input_mode_dict():
     assert "tsInputModeListKey" not in pl, "tsInputModeListKey 不应放在顶层，必须包在 ComponentInputModeDict 内"
     assert "tsVisibleInputModeOrderedArrayKey" not in pl, "tsVisibleInputModeOrderedArrayKey 必须包在 ComponentInputModeDict 内"
     assert pl.get("LSHasLocalizedDisplayName") is True, "Info.plist 应声明 LSHasLocalizedDisplayName = true"
+    assert pl.get("LSMinimumSystemVersion") == "14.0", pl.get("LSMinimumSystemVersion")
 
     comp = pl.get("ComponentInputModeDict")
     assert isinstance(comp, dict), "缺少 ComponentInputModeDict"

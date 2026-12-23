@@ -141,8 +141,10 @@ open class LingdongInputController: IMKInputController {
         voiceWatchdog = nil
     }
 
-    /// 标记当前是否处于英文直通模式（单按 Shift 键切换 中文 ⇄ 英文，对齐微信输入法体验）
+    /// 标记当前是否处于英文直通模式（按宿主 bundle 隔离，单按 Shift 键切换 中文 ⇄ 英文）
     public static var isAsciiMode: Bool = false
+    public static var asciiModeByBundle: [String: Bool] = [:]
+    private static weak var compositionOwner: LingdongInputController?
     private static var shiftTapCandidate: Bool = false
     private static var shiftPressTimestamp: TimeInterval = 0
     private static var rawPinyinInputBuffer: String = ""
@@ -230,6 +232,33 @@ open class LingdongInputController: IMKInputController {
         return ""
     }
 
+    private func effectiveAsciiMode() -> Bool {
+        let bid = self.cachedBundleId
+        if !bid.isEmpty {
+            return LingdongInputController.asciiModeByBundle[bid] ?? false
+        }
+        return LingdongInputController.isAsciiMode
+    }
+
+    private func setEffectiveAsciiMode(_ english: Bool) {
+        LingdongInputController.isAsciiMode = english
+        let bid = self.cachedBundleId
+        if !bid.isEmpty {
+            LingdongInputController.asciiModeByBundle[bid] = english
+        }
+    }
+
+    /// init 阶段仅登记弱引用池与 bundle 缓存，绝不提前标记 isActive 或抢占 currentActive。
+    private func registerInstance(_ sender: Any?) {
+        LingdongInputController.registerInAll(self)
+        let clientObj = (sender as? (any IMKTextInput & NSObjectProtocol)) ?? self.client()
+        let realBid = self.cachedBundleId.isEmpty ? (clientObj?.bundleIdentifier() ?? "") : self.cachedBundleId
+        if !realBid.isEmpty && !LingdongInputController.isIgnoredBundle(realBid) {
+            self.cachedBundleId = realBid
+            LingdongInputController.registerInPool(self, bundleId: realBid)
+        }
+    }
+
     private func registerActive(_ sender: Any?) {
         if let s = sender {
             self.activeClient = s
@@ -262,6 +291,7 @@ open class LingdongInputController: IMKInputController {
             self.cachedBundleId = realBid
             LingdongInputController.controllersByBundle.setObject(self, forKey: realBid as NSString)
             LingdongInputController.registerInPool(self, bundleId: realBid)
+            LingdongInputController.isAsciiMode = self.effectiveAsciiMode()
         } else {
             // Electron/Chromium 在 init/activateServer 瞬间 bundleIdentifier 可能尚未通过 XPC 填充，50ms 后异步补齐注册
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
@@ -271,6 +301,9 @@ open class LingdongInputController: IMKInputController {
                     self.cachedBundleId = delayedBid
                     LingdongInputController.controllersByBundle.setObject(self, forKey: delayedBid as NSString)
                     LingdongInputController.registerInPool(self, bundleId: delayedBid)
+                    if LingdongInputController.currentActive === self {
+                        LingdongInputController.isAsciiMode = self.effectiveAsciiMode()
+                    }
                 }
             }
         }
@@ -278,7 +311,7 @@ open class LingdongInputController: IMKInputController {
     
     public override init!(server: IMKServer!, delegate: Any!, client: Any!) {
         super.init(server: server, delegate: delegate, client: client)
-        self.registerActive(client)
+        self.registerInstance(client)
         imeLog("🎉 Controller initialized, bundle: \(self.clientBundleId)")
     }
 
@@ -290,6 +323,8 @@ open class LingdongInputController: IMKInputController {
     open override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         self.registerActive(sender)
+        // 按宿主应用恢复中/英文直通态，避免在终端切英文后污染微信等中文窗口
+        LingdongInputController.isAsciiMode = self.effectiveAsciiMode()
         // 激活时不问宿主光标：markedRange/selectedRange/firstRect 是同步 XPC，
         // 微信等宿主一慢就会把主线程（含随后的打字）卡住。
         imeLog("🟢 activateServer: 当前活跃输入框已接管, bundle: \(self.clientBundleId)")
@@ -304,20 +339,35 @@ open class LingdongInputController: IMKInputController {
         measuredCaret = nil
         lastStripAnchor = nil
         resetCompositionPresentation()
+        let hadMarkedText = self.hasActiveMarkedText
         // 宿主已经丢弃了这个输入框的组合态：不复位就会让「能不能问光标」永远为真，
         // 下次回来说不准又把同步 XPC 请回主线程。
         self.hasActiveMarkedText = false
         stripGeneration &+= 1
-        LingdongInputController.shiftTapCandidate = false
-        LingdongInputController.rawPinyinInputBuffer = ""
-        if LingdongInputController.currentActive === self {
+
+        let isCurrent = (LingdongInputController.currentActive === self)
+        let ownsComposition = (LingdongInputController.compositionOwner === self)
+            || (LingdongInputController.compositionOwner == nil && isCurrent)
+        if isCurrent {
+            LingdongInputController.shiftTapCandidate = false
             LingdongInputController.currentActive = nil
         }
-        if RimeEngine.shared.isComposing {
-            RimeEngine.shared.clear()
+        // 只允许当前组合态归属控制器清理全局 Rime / 拼音缓冲 / 候选窗，
+        // 防止迟到的旧控制器失活打断新窗口正在输入的拼音组合。
+        if ownsComposition {
+            LingdongInputController.rawPinyinInputBuffer = ""
+            if RimeEngine.shared.isComposing {
+                RimeEngine.shared.clear()
+                self.cancelComposition()
+            } else if hadMarkedText {
+                self.cancelComposition()
+            }
+            LingdongInputController.compositionOwner = nil
+            LingdongInputController.hideCandidatesWindow()
+        } else if hadMarkedText {
             self.cancelComposition()
         }
-        LingdongInputController.hideCandidatesWindow()
+        self.activeClient = nil
         imeLog("⚪ deactivateServer: 输入框焦点释放 (bundle: \(self.clientBundleId))")
         // 安全输入（密码框）踢出时上桩：安全输入结束后若输入源仍停在 ABC，自动切回灵动（只改灵动自身行为）
         SecureInputRecoveryMonitor.shared.noteDeactivated()
@@ -336,6 +386,7 @@ open class LingdongInputController: IMKInputController {
         if let idx = list.firstIndex(of: str), RimeEngine.shared.selectCandidate(index: idx) {
             if let commit = RimeEngine.shared.commitText, !commit.isEmpty {
                 LingdongInputController.rawPinyinInputBuffer = ""
+                LingdongInputController.compositionOwner = nil
                 LingdongInputController.hideCandidatesWindow()
                 self.commitFinalText(commit)
                 return
@@ -349,6 +400,7 @@ open class LingdongInputController: IMKInputController {
             }
         }
         LingdongInputController.rawPinyinInputBuffer = ""
+        LingdongInputController.compositionOwner = nil
         self.commitFinalText(str)
         RimeEngine.shared.clear()
         LingdongInputController.hideCandidatesWindow()
@@ -418,7 +470,7 @@ open class LingdongInputController: IMKInputController {
     }
     private func finishPanelAction() {
         let engine=RimeEngine.shared
-        if let commit=engine.commitText,!commit.isEmpty {Self.rawPinyinInputBuffer="";Self.hideCandidatesWindow();commitFinalText(commit);return}
+        if let commit=engine.commitText,!commit.isEmpty {Self.rawPinyinInputBuffer="";Self.compositionOwner=nil;Self.hideCandidatesWindow();commitFinalText(commit);return}
         if let p=engine.preedit {updateMarkedText(p)}
         presentPage()
     }
@@ -529,18 +581,19 @@ open class LingdongInputController: IMKInputController {
                                 : (RimeEngine.shared.preedit ?? "").replacingOccurrences(of: " ", with: "")
                             LingdongInputController.rawPinyinInputBuffer = ""
                             RimeEngine.shared.clear()
+                            LingdongInputController.compositionOwner = nil
                             LingdongInputController.hideCandidatesWindow()
                             if !rawEng.isEmpty {
                                 self.commitFinalText(rawEng)
                             } else {
                                 self.cancelComposition()
                             }
-                            LingdongInputController.isAsciiMode = true
+                            self.setEffectiveAsciiMode(true)
                         } else {
-                            LingdongInputController.isAsciiMode.toggle()
+                            self.setEffectiveAsciiMode(!self.effectiveAsciiMode())
                         }
-                        self.showModeSwitchTip(isEnglish: LingdongInputController.isAsciiMode)
-                        imeLog("🔀 Shift 切换输入模式: \(LingdongInputController.isAsciiMode ? "英文(EN)" : "中文(ZH)")")
+                        self.showModeSwitchTip(isEnglish: self.effectiveAsciiMode())
+                        imeLog("🔀 Shift 切换输入模式 [\(self.clientBundleId)]: \(self.effectiveAsciiMode() ? "英文(EN)" : "中文(ZH)")")
                     } else {
                         LingdongInputController.shiftTapCandidate = false
                     }
@@ -560,8 +613,8 @@ open class LingdongInputController: IMKInputController {
         // 只要按下了任何普通键（如 Shift+A 输入大写字母），立即取消单按 Shift 切换候选标记
         LingdongInputController.shiftTapCandidate = false
 
-        // 若当前处于 Shift 切换后的英文模式，所有按键 100% 原生直通
-        if LingdongInputController.isAsciiMode {
+        // 若当前宿主应用处于 Shift 切换后的英文模式，所有按键 100% 原生直通
+        if self.effectiveAsciiMode() {
             return false
         }
         
@@ -570,6 +623,7 @@ open class LingdongInputController: IMKInputController {
             if RimeEngine.shared.isComposing {
                 LingdongInputController.rawPinyinInputBuffer = ""
                 RimeEngine.shared.clear()
+                LingdongInputController.compositionOwner = nil
                 self.cancelComposition()
                 LingdongInputController.hideCandidatesWindow()
             }
@@ -617,6 +671,7 @@ open class LingdongInputController: IMKInputController {
             if isComposing && !LingdongInputController.rawPinyinInputBuffer.isEmpty {
                 let rawEng = LingdongInputController.rawPinyinInputBuffer
                 LingdongInputController.rawPinyinInputBuffer = ""
+                LingdongInputController.compositionOwner = nil
                 RimeEngine.shared.clear()
                 LingdongInputController.hideCandidatesWindow()
                 self.commitFinalText(rawEng)
@@ -652,11 +707,18 @@ open class LingdongInputController: IMKInputController {
             mask |= 1 // Shift
         }
         
+        // 若上一个组合态归属别的控制器（如旧控制器未收到 deactivateServer），先为本控制器接管并清空残留
+        if LingdongInputController.compositionOwner !== self && RimeEngine.shared.isComposing {
+            RimeEngine.shared.clear()
+            LingdongInputController.rawPinyinInputBuffer = ""
+        }
+        LingdongInputController.compositionOwner = self
         let handled = RimeEngine.shared.processKey(keyCode: rimeKey, mask: mask)
         
         // 5. 检查是否有定稿文本生成（如敲空格或按数字选词完成，或敲全角标点完成）
         if let commit = RimeEngine.shared.commitText, !commit.isEmpty {
             LingdongInputController.rawPinyinInputBuffer = ""
+            LingdongInputController.compositionOwner = nil
             LingdongInputController.hideCandidatesWindow()
             self.commitFinalText(commit)
             return true
@@ -672,6 +734,7 @@ open class LingdongInputController: IMKInputController {
         } else if isComposing {
             // 刚才在组合，现在退格或按Esc退出了组合
             LingdongInputController.rawPinyinInputBuffer = ""
+            LingdongInputController.compositionOwner = nil
             self.cancelComposition()
             LingdongInputController.hideCandidatesWindow()
             return true

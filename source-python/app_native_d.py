@@ -81,7 +81,7 @@ except ImportError:  # pragma: no cover - 仅包内导入路径
     )
 
 APP_BRAND_NAME = "灵动输入法"
-APP_VERSION = "2.3.82"
+APP_VERSION = "2.3.84"
 
 # ---- 语音键单击/双击/长按语义（纯函数，便于离线单测） ----
 
@@ -3748,9 +3748,18 @@ class ASRDesktopEngine:
                                     if deferred:
                                         # 这一次按压在排队期间被撤销：丢弃本会话（不走定稿），
                                         # 只按它自己的会话号停，且不再点亮“录音中”。
+                                        cancelled_now = False
                                         with self.typing_lock:
                                             if press['session'] == self.current_session_id:
                                                 self._session_cancelled = True
+                                                self._invalidate_voiceprint_session()
+                                                self._has_uncommitted_marked_text = False
+                                                cancelled_now = True
+                                        if cancelled_now and hasattr(self, "ime_client") and self.ime_client:
+                                            try:
+                                                self.ime_client.cancel()
+                                            except Exception:
+                                                pass
                                         self.stop_recording(expected_session_id=press['session'])
                                         self.safe_eval_js("window.setRecordingState(false);", session=press['session'])
                                     else:
@@ -3800,7 +3809,7 @@ class ASRDesktopEngine:
                     )
                     self.is_hold_to_talk = False
                     earlier = press.get('earlier_press') if press else None
-                    if action in ('combo_cancel', 'hold_commit', 'free_talk_stop'):
+                    if action in ('hold_commit', 'free_talk_stop'):
                         with self.lock:
                             press['cancelled'] = True
 
@@ -3820,9 +3829,22 @@ class ASRDesktopEngine:
                                               session=target if target is not None else press['generation'])
 
                     if action == 'combo_cancel':
-                        # 组合快捷键，取消录音并不上屏
+                        # 组合快捷键：与单击误触丢弃同语义，绝不进入定稿/上屏/声纹
+                        with self.lock:
+                            if press is not None:
+                                press['cancelled'] = True
+                                if not self._was_recording_on_key_down:
+                                    press['stop_after_start'] = True
+                            if (not self._was_recording_on_key_down
+                                    and earlier is not None and earlier.get('session') is None):
+                                earlier['cancelled'] = True
+                                earlier['stop_after_start'] = True
                         if not self._was_recording_on_key_down:
-                            threading.Thread(target=stop_recording, daemon=True).start()
+                            threading.Thread(
+                                target=self._discard_voice_session,
+                                kwargs={'press': press, 'earlier': earlier, 'reason': '组合键取消'},
+                                daemon=True,
+                            ).start()
                     elif action == 'hold_commit':
                         # 1. 长按即按即说 -> 松手立刻停止录音并定稿 (即按即停！)
                         print(f"[Hotkey] {self.get_voice_key_label()} 物理松开，即按即停定稿完成！", flush=True)
@@ -4112,6 +4134,7 @@ class ASRDesktopEngine:
                                         with self.typing_lock:
                                             if sid == self.current_session_id:
                                                 self._session_cancelled = True
+                                                self._invalidate_voiceprint_session()
                                     self.stop_recording(expected_session_id=sid)
                                     self.safe_eval_js("window.setRecordingState(false);", session=sid)
                                 else:
@@ -4141,6 +4164,7 @@ class ASRDesktopEngine:
                                 with self.typing_lock:
                                     if sid == self.current_session_id:
                                         self._session_cancelled = True
+                                        self._invalidate_voiceprint_session()
                                 self.stop_recording(expected_session_id=sid)
                                 self.safe_eval_js("window.setRecordingState(false);", session=sid)
                             threading.Thread(target=_cancel_combo, daemon=True).start()
@@ -4355,41 +4379,63 @@ class ASRDesktopEngine:
                 self._tap_healer_started = False
             threading.Thread(target=_heal_quartz_tap_loop, daemon=True).start()
 
-    def _discard_tap_session(self, press):
-        """单击第一下在双击窗口内没等到第二击：这段录音按误触丢弃。
+    def _invalidate_voiceprint_session(self):
+        """使当前声纹会话失效（调用方已持有 typing_lock 或确认处于取消路径）。"""
+        _vp = getattr(self, '_voiceprint_session', None)
+        if _vp is not None:
+            try:
+                with _vp.controller.lock:
+                    _vp.invalid = True
+            except Exception:
+                pass
 
-        不送声纹、不上屏、不写历史；会话可能还没发布（启动线程在排队），
-        那就要求它一发布就自己收掉。
+    def _discard_voice_session(self, press, earlier=None, reason="单击未等到第二击"):
+        """取消/丢弃一次尚未确认的按压录音（单击误触或组合键取消）。
+
+        不送声纹、不上屏、不写历史；若启动线程仍在排队（target is None），
+        则标记 cancelled + stop_after_start，交由启动线程发布后立刻自毁。
         """
         if press is None:
-            return
+            return False
         try:
             with self.lock:
-                target = press['session']
-            if target is None:
-                with self.lock:
+                target = press.get('session')
+                if target is None and earlier is not None:
+                    target = earlier.get('session')
+                if target is None:
                     press['cancelled'] = True
                     press['stop_after_start'] = True
-                print("[Hotkey] 单击未等到第二击，撤销这段尚未开始的录音", flush=True)
-                return
-            with self.typing_lock:
-                if target != self.current_session_id or not self.is_recording:
-                    print(f"[Hotkey] 单击未等到第二击，会话 #{target} 已结束，无需丢弃", flush=True)
-                    return
-                self._session_cancelled = True
-                _vp = getattr(self, '_voiceprint_session', None)
-                if _vp is not None:
-                    try:
-                        with _vp.controller.lock:
-                            _vp.invalid = True
-                    except Exception:
-                        pass
-            print(f"[Hotkey] 单击未等到第二击，丢弃会话 #{target}（不上屏、不送声纹）", flush=True)
-            threading.Thread(target=lambda: self.stop_recording(expected_session_id=target),
-                             daemon=True).start()
+                    if earlier is not None and earlier.get('session') is None:
+                        earlier['cancelled'] = True
+                        earlier['stop_after_start'] = True
+            if target is None:
+                print(f"[Hotkey] {reason}，撤销这段尚未开始的录音", flush=True)
+                return False
+            with self._start_lock:
+                with self.typing_lock:
+                    if target != self.current_session_id or not self.is_recording:
+                        print(f"[Hotkey] {reason}，会话 #{target} 已结束，无需丢弃", flush=True)
+                        return False
+                    self._session_cancelled = True
+                    self._invalidate_voiceprint_session()
+                    self._has_uncommitted_marked_text = False
+                    self._current_marked_draft = ""
+            if hasattr(self, "ime_client") and self.ime_client:
+                try:
+                    self.ime_client.cancel()
+                except Exception:
+                    pass
+            print(f"[Hotkey] {reason}，丢弃会话 #{target}（不上屏、不送声纹）", flush=True)
+            self.stop_recording(expected_session_id=target)
             self.safe_eval_js("window.setRecordingState(false);", session=target)
+            return True
         except Exception:
-            print("[Hotkey] 丢弃短按会话异常", flush=True)
+            print(f"[Hotkey] {reason}丢弃会话异常", flush=True)
+            return False
+
+    def _discard_tap_session(self, press):
+        """单击第一下在双击窗口内没等到第二击：这段录音按误触丢弃。"""
+        return self._discard_voice_session(press, reason="单击未等到第二击")
 
     def toggle_recording(self, intent=None, session_at_receipt=None, claim=None):
         """启动/停止录音；可绑定“受理那一刻”的方向、会话与本次受理凭据。
@@ -5140,6 +5186,43 @@ class ASRDesktopEngine:
         except Exception:
             return False
 
+    def _capture_frontmost_bundle(self) -> str:
+        try:
+            fa = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            return (fa.bundleIdentifier() or "") if fa else ""
+        except Exception:
+            return ""
+
+    def _check_commit_target_valid(self, session_id=None):
+        """定稿前核对焦点锚点与密码框状态（绕过 0.8s 缓存），防止跨窗/密码框误写入。
+
+        返回 (ok: bool, reason: str)，reason 为 'ok' / 'secure_field' / 'focus_mismatch'。
+        """
+        injector = getattr(self, "platform_injector", None)
+        if injector is not None:
+            try:
+                fresh_ctx = injector.get_focused_context(max_chars=1, force_refresh=True)
+            except Exception:
+                # 读不到焦点时按密码框处理：不能证明当前不是密码框，禁止写入
+                return False, "secure_field"
+            if not fresh_ctx:
+                return False, "secure_field"
+            if fresh_ctx.get("is_secure", False):
+                return False, "secure_field"
+            anchor = getattr(self, "_session_focus_anchor", None)
+            if anchor and anchor.get("pid"):
+                try:
+                    if injector.is_available() and not injector.is_focus_anchor_matched(anchor):
+                        return False, "focus_mismatch"
+                except Exception:
+                    return False, "focus_mismatch"
+        target_bundle = getattr(self, "_session_target_bundle", "") or ""
+        if target_bundle:
+            live_bundle = self._capture_frontmost_bundle()
+            if live_bundle and live_bundle != target_bundle:
+                return False, "focus_mismatch"
+        return True, "ok"
+
     def _sync_live_typing(
         self,
         raw_seg: str,
@@ -5186,99 +5269,162 @@ class ASRDesktopEngine:
                     getattr(self, "current_language", "zh") != "en"
                     and is_preview_noise(clean_seg)
                 )
-                # 🚀 方案 D 原生下划线实时跟字（声纹核验通过前不写目标框）
-                if clean_seg and hasattr(self, "ime_client") and self.ime_client and not voiceprint_guard and not preview_is_noise:
-                    is_first_mark = not getattr(self, "_has_uncommitted_marked_text", False)
-                    self.ime_client.update_marked_text(clean_seg)
+                ime_client = getattr(self, "ime_client", None)
+                send_marked = bool(clean_seg and ime_client and not voiceprint_guard and not preview_is_noise)
+                is_first_mark = send_marked and not getattr(self, "_has_uncommitted_marked_text", False)
+                if send_marked:
                     self._has_uncommitted_marked_text = True
+                    self._current_marked_draft = clean_seg
                     if is_first_mark and hasattr(self, "capsule_bar") and self.capsule_bar:
                         self.capsule_bar._session_start_ts = time.time() - 0.02
                         self.capsule_bar._anchor_is_exact = False
-
-                # 同步更新悬浮胶囊状态/预览（若胶囊存在；声纹模式下这是唯一的实时预览）
-                if clean_seg and hasattr(self, "capsule_bar") and self.capsule_bar:
-                    controller = getattr(self, '_voiceprint_controller', None)
-                    if controller and controller.mode == 'enroll':
-                        prog = controller.progress
-                        prefix = f"🎙️ 录入中 ({prog + 1}/3): " if prog < 3 else "🎯 验证中: "
-                        self.capsule_bar.update_text(prefix + clean_seg)
-                    elif not preview_is_noise:
-                        self.capsule_bar.update_text(clean_seg)
-                return
-
-            # 2. 定稿时（松手）：若开启声纹保护，严格校验说话人是否通过声纹核验；非本人绝不上屏打字
-            voiceprint = getattr(self, '_voiceprint_session', None)
-            if voiceprint is not None and not voiceprint.allows_write(session_id):
-                # 🛡️ 非本人说话：立即撤销光标处的下划线草稿，草稿瞬间蒸发无痕！
-                if hasattr(self, "ime_client") and self.ime_client:
-                    self.ime_client.cancel()
-                self._has_uncommitted_marked_text = False
-                # 胶囊里可能还留着刚滚过的预览，一并收起，别让残字停在屏幕上。
-                if hasattr(self, "capsule_bar") and self.capsule_bar:
-                    self.capsule_bar.hide_immediately()
-                return
-
-            if already_cleaned:
-                clean_seg = raw_seg
+                capsule_bar = getattr(self, "capsule_bar", None)
+                vp_controller = getattr(self, '_voiceprint_controller', None)
             else:
-                ctx = self.get_current_context()
-                clean_seg = clean_disfluency(
-                    raw_seg,
-                    add_end_punct=False,
-                    is_final=True,
-                    is_session_end=is_session_end,
-                    context_category=ctx,
-                )
-            if not clean_seg:
-                if hasattr(self, "ime_client") and self.ime_client:
-                    self.ime_client.cancel()
-                self._has_uncommitted_marked_text = False
-                return
-
-            target_str = clean_seg
-
-            # 🚀 方案 D 原生输入法原子替换定稿：单次将组合态草稿升级为正式文字，绝无退格与回滚
-            # 超时覆盖 Swift 侧的“弹跳重绑 + 三次递增重试”（约 1.55s），避免旧请求超时后重复提交
-            committed_via_ime = False
-            if hasattr(self, "ime_client") and self.ime_client:
-                committed_via_ime = self.ime_client.commit_text(target_str, timeout=2.2)
-                if committed_via_ime:
+                # 2. 定稿时（松手）：若开启声纹保护，严格校验说话人是否通过声纹核验；非本人绝不上屏打字
+                voiceprint = getattr(self, '_voiceprint_session', None)
+                if voiceprint is not None and not voiceprint.allows_write(session_id):
+                    ime_to_cancel = getattr(self, "ime_client", None)
                     self._has_uncommitted_marked_text = False
-                    print("[SchemeD] ✅ 原生输入法原子定稿成功", flush=True)
+                    self._current_marked_draft = ""
+                    if hasattr(self, "capsule_bar") and self.capsule_bar:
+                        self.capsule_bar.hide_immediately()
+                    cancel_only = True
+                else:
+                    cancel_only = False
+                    if already_cleaned:
+                        clean_seg = raw_seg
+                    else:
+                        ctx = self.get_current_context()
+                        clean_seg = clean_disfluency(
+                            raw_seg,
+                            add_end_punct=False,
+                            is_final=True,
+                            is_session_end=is_session_end,
+                            context_category=ctx,
+                        )
+                    if not clean_seg:
+                        ime_to_cancel = getattr(self, "ime_client", None)
+                        self._has_uncommitted_marked_text = False
+                        self._current_marked_draft = ""
+                        cancel_only = True
+                    else:
+                        ime_to_cancel = None
+                        target_str = clean_seg
+                        target_bundle = getattr(self, "_session_target_bundle", "") or ""
+                        ime_client = getattr(self, "ime_client", None)
 
-            if not committed_via_ime:
-                # A-1（对照微信输入法 insertTextAtSelection）：宿主没有灵动输入控制器时
-                # （例如用户仍停在微信输入法），不再直接放弃：先 AX 直写，不可写再走剪贴板 + ⌘V。
-                injector = getattr(self, "platform_injector", None)
-                if injector is not None:
-                    try:
-                        if injector.is_available():
-                            if injector.insert_text(target_str):
-                                committed_via_ime = True
-                                print("[SchemeD] ✅ 跨输入法 AX 直写定稿成功", flush=True)
-                            elif injector.insert_text_via_paste(target_str):
-                                committed_via_ime = True
-                                print("[SchemeD] ✅ 跨输入法定稿成功（剪贴板粘贴降级）", flush=True)
-                        else:
-                            print("[SchemeD] ⚠️ 跨输入法上屏需要辅助功能权限，当前未授权", flush=True)
-                            # 首次遇到时弹一次系统授权引导（用户可在系统设置里勾选灵动输入法/后台服务）
-                            if not getattr(self, "_ax_perm_prompted", False):
-                                self._ax_perm_prompted = True
-                                try:
-                                    request_accessibility_permission(prompt=True)
-                                except Exception:
-                                    pass
-                    except Exception:
-                        pass
+        # ---- 释放 typing_lock 后执行 IPC 通信，避免慢连接/等待 ACK 长时间锁死按键与状态线程 ----
+        if not is_final:
+            if send_marked and ime_client is not None:
+                try:
+                    ime_client.update_marked_text(clean_seg)
+                except Exception:
+                    pass
+            if clean_seg and capsule_bar:
+                if vp_controller and vp_controller.mode == 'enroll':
+                    prog = vp_controller.progress
+                    prefix = f"🎙️ 录入中 ({prog + 1}/3): " if prog < 3 else "🎯 验证中: "
+                    capsule_bar.update_text(prefix + clean_seg)
+                elif not preview_is_noise:
+                    capsule_bar.update_text(clean_seg)
+            return
 
-            if not committed_via_ime:
-                # Swift 侧已完成弹跳重绑与递增重试；仍失败说明输入框确实不可用。
-                # 不再盲打直打（宿主会吞字并产生“假成功”），如实提示，不记录为已提交。
+        if cancel_only:
+            if ime_to_cancel is not None:
+                try:
+                    ime_to_cancel.cancel()
+                except Exception:
+                    pass
+            return
+
+        # 🚀 方案 D 原生输入法原子替换定稿：单次将组合态草稿升级为正式文字，绝无退格与回滚
+        # 超时覆盖 Swift 侧的“弹跳重绑 + 三次递增重试”（约 1.55s），超时时向 Swift 查证结果，绝不盲目兜底
+        committed_via_ime = False
+        commit_status = "no_client"
+        if ime_client is not None:
+            target_ok, target_reason = self._check_commit_target_valid(session_id=session_id)
+            if not target_ok:
+                try:
+                    ime_client.cancel()
+                except Exception:
+                    pass
                 self._has_uncommitted_marked_text = False
-                print("[SchemeD] ⚠️ 输入框未就绪，本次未上屏（已重绑重试，未盲打）", flush=True)
+                self._current_marked_draft = ""
+                if target_reason == "secure_field":
+                    self._is_secure_session = True
+                    print("[SchemeD] 🔒 发送定稿前复核发现密码框或焦点不可读，丢弃定稿", flush=True)
+                else:
+                    print("[SchemeD] ⚠️ 发送定稿前焦点已离开起始窗口，取消上屏", flush=True)
+                return
+            if hasattr(ime_client, "commit_text_result"):
+                committed_via_ime, commit_status = ime_client.commit_text_result(
+                    target_str, timeout=2.2, session_id=session_id, target_bundle=target_bundle
+                )
+            else:
+                committed_via_ime = ime_client.commit_text(
+                    target_str, timeout=2.2, session_id=session_id, target_bundle=target_bundle
+                )
+                commit_status = getattr(ime_client, "last_commit_status", "ok" if committed_via_ime else "unknown")
+
+        with self.typing_lock:
+            self._last_commit_status = commit_status
+            if session_id is not None and session_id != self.current_session_id:
+                return
+            if getattr(self, "_is_secure_session", False) or getattr(self, "_session_cancelled", False):
+                return
+            if committed_via_ime:
+                self._has_uncommitted_marked_text = False
+                self._current_marked_draft = ""
+                print("[SchemeD] ✅ 原生输入法原子定稿成功", flush=True)
+
+            # 只有 Swift 明确确认未上屏（no_focus / not_found / not_connected / no_client）时才允许 AX/粘贴兜底；
+            # timeout / unknown / send_error 属于「结果未知」，绝不兜底粘贴（防止重复上屏），交由恢复区提示核对。
+            allow_fallback = commit_status in ("no_focus", "not_found", "not_connected", "no_client")
+            if not committed_via_ime and allow_fallback:
+                target_ok, target_reason = self._check_commit_target_valid(session_id=session_id)
+                if not target_ok:
+                    if target_reason == "secure_field":
+                        self._is_secure_session = True
+                    print(f"[SchemeD] ⚠️ 兜底前焦点核验未通过 ({target_reason})，禁止 AX/粘贴跨窗写入", flush=True)
+                else:
+                    injector = getattr(self, "platform_injector", None)
+                    anchor = getattr(self, "_session_focus_anchor", None)
+                    if injector is not None:
+                        try:
+                            if injector.is_available():
+                                if injector.insert_text(target_str, focus_anchor=anchor):
+                                    committed_via_ime = True
+                                    print("[SchemeD] ✅ 跨输入法 AX 直写定稿成功", flush=True)
+                                elif injector.insert_text_via_paste(target_str, focus_anchor=anchor):
+                                    committed_via_ime = True
+                                    print("[SchemeD] ✅ 跨输入法定稿成功（剪贴板粘贴降级）", flush=True)
+                            else:
+                                print("[SchemeD] ⚠️ 跨输入法上屏需要辅助功能权限，当前未授权", flush=True)
+                                if not getattr(self, "_ax_perm_prompted", False):
+                                    self._ax_perm_prompted = True
+                                    try:
+                                        request_accessibility_permission(prompt=True)
+                                    except Exception:
+                                        pass
+                        except Exception:
+                            pass
+            elif not committed_via_ime and commit_status in ("timeout", "unknown", "send_error"):
+                print(f"[SchemeD] ⚠️ 定稿回执超时/结果未知 ({commit_status})，不执行 AX/粘贴兜底以防重复上屏，转入恢复区", flush=True)
+
+            if not committed_via_ime:
+                # Swift 侧已完成弹跳重绑与递增重试，或回执结果未知：
+                # 绝不盲打直打，如实提示，不记录为已提交（由外层转入恢复区）。
+                self._has_uncommitted_marked_text = False
+                self._current_marked_draft = ""
+                if commit_status in ("timeout", "unknown", "send_error"):
+                    tip = "定稿回执超时，请先核对屏幕是否已上屏；未上屏可在历史菜单恢复"
+                else:
+                    print("[SchemeD] ⚠️ 输入框未就绪，本次未上屏（已重绑重试，未盲打）", flush=True)
+                    tip = "输入框未就绪，这次没上屏：请先点一下输入框，再按语音"
                 try:
                     if hasattr(self, "safe_eval_js"):
-                        self.safe_eval_js("window.showHudTip('输入框未就绪，这次没上屏：请先点一下输入框，再按语音');")
+                        self.safe_eval_js(f"window.showHudTip('{tip}');")
                 except Exception:
                     pass
                 if hasattr(self, "capsule_bar") and self.capsule_bar:
@@ -5371,7 +5517,7 @@ class ASRDesktopEngine:
             # 🛡️ 密码框隐私安全硬保护：若当前焦点位于密码输入框 (AXSecureTextField)，强制拒绝录音
             if hasattr(self, "platform_injector") and self.platform_injector:
                 try:
-                    init_ctx = self.platform_injector.get_focused_context(max_chars=1)
+                    init_ctx = self.platform_injector.get_focused_context(max_chars=1, force_refresh=True)
                     if init_ctx and init_ctx.get("is_secure", False):
                         self._is_secure_session = True
                         print("[ASRDesktopEngine] 🔒 隐私安全防护：当前焦点为密码框 (AXSecureTextField)，强制拒绝录音", flush=True)
@@ -5398,10 +5544,16 @@ class ASRDesktopEngine:
                 stream = self.online_recognizer.create_stream()
                 stream.accept_waveform(16000, self._prewarm_zeros)
 
-            # 🛡️ 捕获当前前台焦点控件轻量锚点（用于防跨窗口/跨控件误删）
+            # 🛡️ 捕获当前前台焦点控件轻量锚点与目标应用 bundle（用于防跨窗口/跨控件误上屏与误删）
             if hasattr(self, "platform_injector") and self.platform_injector:
                 self.platform_injector.release_focus_anchor(getattr(self, "_session_focus_anchor", None))
                 self._session_focus_anchor = self.platform_injector.capture_focus_anchor()
+            _anchor_bundle = (
+                self._session_focus_anchor.get("bundle_id", "")
+                if isinstance(getattr(self, "_session_focus_anchor", None), dict)
+                else ""
+            )
+            self._session_target_bundle = _anchor_bundle or self._capture_frontmost_bundle()
 
             # Recheck after slow model/focus preparation, atomically with session
             # publication. A device transition uses this same lock.
@@ -5415,6 +5567,8 @@ class ASRDesktopEngine:
                     if press is not None:
                         press['session'] = session_id
                     self._session_cancelled = False
+                    self._current_marked_draft = ""
+                    self._decoder_failed_session = None
                     controller = getattr(self, '_voiceprint_controller', None)
                     self._voiceprint_session = (controller.open_session(session_id, self._capture_token)
                                                if controller is not None else None)
@@ -6257,6 +6411,68 @@ class ASRDesktopEngine:
             # Diagnostics cannot expose exception text or alter input/recovery behavior.
             pass
 
+    def _preserve_unfinalized_draft(
+        self,
+        session_id=None,
+        fallback_text: str = "",
+        reason: str = "unfinalized",
+        tip: str = "草稿未完成定稿，已暂存到历史菜单，需要时可手动恢复",
+        freeze_segment: bool = True,
+    ) -> bool:
+        """清理未提交的下划线草稿，并将当前可见草稿（typed_in_seg 或流式 marked draft 或 fallback）保留到恢复区。"""
+        ime_to_cancel = None
+        saved_draft = False
+        with self.typing_lock:
+            if ((session_id is not None and session_id != self.current_session_id)
+                    or getattr(self, '_is_secure_session', False)
+                    or getattr(self, '_session_cancelled', False)):
+                return False
+            had_marked = bool(getattr(self, '_has_uncommitted_marked_text', False))
+            marked_draft = getattr(self, '_current_marked_draft', '') or ''
+            draft = (self.typed_in_seg or marked_draft or (fallback_text or '')).strip()
+            self.typed_in_seg = ''
+            self._current_marked_draft = ''
+            self._has_uncommitted_marked_text = False
+            self._draft_cursor = None
+            if had_marked or marked_draft:
+                ime_to_cancel = getattr(self, "ime_client", None)
+            if draft:
+                with self._history_lock:
+                    if not hasattr(self, '_recovery_texts'):
+                        self._recovery_texts = []
+                    if not self._recovery_texts or self._recovery_texts[0] != draft:
+                        self._recovery_texts.insert(0, draft)
+                if freeze_segment:
+                    self._stream_recovery_blocked = True
+                    self._seg_frozen_by_cmd_a = True
+                saved_draft = True
+                getattr(self, '_debug_hermes', lambda *a, **k: None)(
+                    session_id, 'commit', 'recovery', commit=False, recovery=True,
+                    frozen=bool(freeze_segment),
+                    dialog=bool(getattr(self, '_confirm_delete_dialog_open', False)),
+                    draft_matches=False, reason=reason,
+                )
+                try:
+                    self._update_history_menu()
+                except Exception:
+                    pass
+                try:
+                    if hasattr(self, 'safe_eval_js') and tip:
+                        self.safe_eval_js(f"window.showHudTip('{tip}', 5000);")
+                except Exception:
+                    pass
+                if hasattr(self, 'capsule_bar') and self.capsule_bar:
+                    try:
+                        self.capsule_bar.hide_immediately()
+                    except Exception:
+                        pass
+        if ime_to_cancel is not None:
+            try:
+                ime_to_cancel.cancel()
+            except Exception:
+                pass
+        return saved_draft
+
     def _finalize_speech_segment(
         self, full_audio: np.ndarray, fallback: str = "", is_session_end: bool = False, session_id: int = None
     ):
@@ -6278,7 +6494,7 @@ class ASRDesktopEngine:
 
             if hasattr(self, "platform_injector") and self.platform_injector:
                 try:
-                    curr_ctx = self.platform_injector.get_focused_context(max_chars=1)
+                    curr_ctx = self.platform_injector.get_focused_context(max_chars=1, force_refresh=True)
                     if curr_ctx and curr_ctx.get("is_secure", False):
                         with self.typing_lock:
                             if session_id is not None and session_id != self.current_session_id:
@@ -6364,28 +6580,15 @@ class ASRDesktopEngine:
             debug = getattr(self, '_debug_hermes', lambda *a, **k: None)
 
             def preserve_rejected_draft():
-                # An audio veto is not a successful finalization. Preserve only the
-                # already-visible draft, without sending, replacing or deleting text.
-                with self.typing_lock:
-                    if ((session_id is not None and session_id != self.current_session_id)
-                            or getattr(self, '_is_secure_session', False)):
-                        return
-                    draft = self.typed_in_seg
-                    if not draft:
-                        return
-                    with self._history_lock:
-                        if not hasattr(self, '_recovery_texts'):
-                            self._recovery_texts = []
-                        self._recovery_texts.insert(0, draft)
-                    self.typed_in_seg = ''
-                    self._draft_cursor = None
-                    self._stream_recovery_blocked = True
-                    self._seg_frozen_by_cmd_a = True
-                    debug(session_id, 'commit', 'recovery', commit=False, recovery=True,
-                          frozen=True, dialog=bool(getattr(self, '_confirm_delete_dialog_open', False)),
-                          draft_matches=False)
-                    self._update_history_menu()
-                    self.safe_eval_js("window.showHudTip('草稿未完成定稿，请核对屏幕文字；需要时从历史菜单恢复', 5000);")
+                # An audio veto is not a successful finalization. Preserve visible draft
+                # (including streaming marked text) and cancel any dangling underline.
+                self._preserve_unfinalized_draft(
+                    session_id=session_id,
+                    fallback_text="",
+                    reason="rejected_draft",
+                    tip="草稿未完成定稿，请核对屏幕文字；需要时从历史菜单恢复",
+                    freeze_segment=True,
+                )
 
             if len(full_audio) < 1800:
                 debug(session_id, 'audio', 'too_short', samples=len(full_audio), duration_ms=len(full_audio)*1000//16000)
@@ -6612,12 +6815,47 @@ class ASRDesktopEngine:
                     preserve_rejected_draft()
                     debug(session_id, 'finalize', 'empty_commit', commit=False)
                     return
+                # 定稿上屏前核对焦点锚点与密码框状态（绕过 0.8s 缓存），焦点已切走则转入恢复区绝不跨窗写错应用
+                target_ok, target_reason = self._check_commit_target_valid(session_id=session_id)
+                if not target_ok:
+                    if hasattr(self, "ime_client") and self.ime_client:
+                        try:
+                            self.ime_client.cancel()
+                        except Exception:
+                            pass
+                    self._has_uncommitted_marked_text = False
+                    if target_reason == "secure_field":
+                        self._is_secure_session = True
+                        print("[ASR定稿] 🔒 定稿前复核发现焦点已切入密码框，丢弃定稿且不写入历史", flush=True)
+                        return
+                    print("[ASR定稿] ⚠️ 定稿前焦点已离开录音起始窗口，拦截跨窗上屏并转入恢复区", flush=True)
+                    debug(session_id, 'commit', 'recovery', commit=False, recovery=True,
+                          frozen=False, dialog=False, draft_matches=False, reason='focus_mismatch')
+                    self._stream_recovery_blocked = True
+                    self._seg_frozen_by_cmd_a = True
+                    with self._history_lock:
+                        if not hasattr(self, '_recovery_texts'):
+                            self._recovery_texts = []
+                        self._recovery_texts.insert(0, best_text)
+                    self.typed_in_seg = ''
+                    self._draft_cursor = None
+                    self._update_history_menu()
+                    self.safe_eval_js("window.showHudTip('焦点已切换，定稿已暂存到历史菜单，可手动恢复', 5000);")
+                    if hasattr(self, "capsule_bar") and self.capsule_bar:
+                        self.capsule_bar.hide_immediately()
+                    return
                 # 'send' describes the candidate before dispatch, not destination readback.
                 probe(session_id, 'send', best_text, previous=best_text, is_session_end=is_session_end)
-                self._sync_live_typing(
-                    best_text, is_final=True, is_session_end=is_session_end, already_cleaned=True, session_id=session_id
-                )
+
+            # 释放 typing_lock 执行定稿 IPC（内部会分段加锁），防止 socket 等待锁死其他路径
+            self._sync_live_typing(
+                best_text, is_final=True, is_session_end=is_session_end, already_cleaned=True, session_id=session_id
+            )
+
+            with self.typing_lock:
                 if session_id is not None and session_id != self.current_session_id:
+                    return
+                if getattr(self, "_is_secure_session", False) or getattr(self, '_session_cancelled', False):
                     return
                 if (getattr(self, '_seg_frozen_by_cmd_a', False)
                         or getattr(self, '_confirm_delete_dialog_open', False)
@@ -6638,7 +6876,10 @@ class ASRDesktopEngine:
                     self.typed_in_seg = ''
                     self._draft_cursor = None
                     self._update_history_menu()
-                    self.safe_eval_js("window.showHudTip('上屏失败，请在历史菜单恢复定稿', 5000);")
+                    if getattr(self, '_last_commit_status', None) in ('timeout', 'unknown', 'send_error'):
+                        self.safe_eval_js("window.showHudTip('定稿回执超时，请先核对屏幕；未上屏可在历史菜单恢复', 5000);")
+                    else:
+                        self.safe_eval_js("window.showHudTip('上屏失败，请在历史菜单恢复定稿', 5000);")
                     return
                 committed = self.typed_in_seg
                 if committed:
@@ -6664,10 +6905,66 @@ class ASRDesktopEngine:
                 else:
                     debug(session_id, 'finalize', 'empty_commit', commit=False)
 
+        except Exception as exc:
+            print(f"[ASR定稿] ⚠️ 定稿阶段发生异常 ({type(exc).__name__})，已隔离异常并保留草稿到恢复区", flush=True)
+            try:
+                self._preserve_unfinalized_draft(
+                    session_id=session_id,
+                    fallback_text=fallback or "",
+                    reason=f"finalize_error:{type(exc).__name__}",
+                    tip="本句定稿遇到异常，草稿已暂存到历史菜单，可继续说话",
+                    freeze_segment=False,
+                )
+            except Exception:
+                pass
         finally:
             if voiceprint is not None:
-                voiceprint.finish_segment()
+                try:
+                    voiceprint.finish_segment()
+                except Exception:
+                    pass
+
     def _decoder_worker(self, session_id: int):
+        try:
+            self._decoder_worker_body(session_id)
+        except Exception as exc:
+            print(f"[Decoder] ❌ 解码线程发生致命异常 ({type(exc).__name__})，已转入显式失败态并保留草稿", flush=True)
+            self._decoder_failed_session = session_id
+            stopped_now = False
+            try:
+                with self.typing_lock:
+                    with self.lock:
+                        if session_id == self.current_session_id and self.is_recording:
+                            self.is_recording = False
+                            self.latest_energy = 0.0
+                            stopped_now = True
+            except Exception:
+                pass
+            try:
+                self._preserve_unfinalized_draft(
+                    session_id=session_id,
+                    fallback_text="",
+                    reason=f"decoder_fatal:{type(exc).__name__}",
+                    tip="语音解码异常中断，草稿已暂存到历史菜单，请重试",
+                    freeze_segment=True,
+                )
+            except Exception:
+                pass
+            if stopped_now:
+                try:
+                    self._reset_menubar_icon()
+                except Exception:
+                    pass
+                try:
+                    self.safe_eval_js("window.setRecordingState(false);", session=session_id)
+                except Exception:
+                    pass
+                try:
+                    self.safe_eval_js("window.showHudTip('语音解码异常中断，请重试', 5000);", session=session_id)
+                except Exception:
+                    pass
+
+    def _decoder_worker_body(self, session_id: int):
         """双阶段混合流式架构：
         Pass 1: Zipformer 真正 80ms 毫秒级跟字出屏（字跟着声音走，毫无卡顿）
         Pass 2: 760ms 停顿换气触发 SenseVoiceSmall 智能断句（中途分句用逗号，录音结束用句号）
@@ -6839,8 +7136,11 @@ class ASRDesktopEngine:
                 last_partial = curr_partial
                 speech_blocks += 1
                 silence_consecutive_blocks = 0
-                if not parse_voice_command(curr_partial):
-                    self._sync_live_typing(curr_partial, is_final=False, session_id=session_id)
+                try:
+                    if not parse_voice_command(curr_partial):
+                        self._sync_live_typing(curr_partial, is_final=False, session_id=session_id)
+                except Exception as exc:
+                    print(f"[Decoder] ⚠️ 流式预览异常 ({type(exc).__name__})，跳过本帧并保持解码运行", flush=True)
             elif curr_partial:
                 speech_blocks += 1
                 silence_consecutive_blocks = 0
@@ -6863,12 +7163,16 @@ class ASRDesktopEngine:
             # 长按 Option (Hold-to-Talk) 模式下严格保持单句完整不断句，杜绝中途切断导致句首文字在定稿时重复出现！
             # Endpoint can coexist with a cumulative, non-empty partial. Count
             # stable endpoint blocks separately; a changed partial starts anew.
-            endpoint = (not self.is_hold_to_talk
-                        and (getattr(self, '_voiceprint_session', None) is None
-                             or self._voiceprint_session.mode != 'enroll')
-                        and not (feedback_enabled and preview_policy.suppress)
-                        and stream is not None
-                        and self.online_recognizer.is_endpoint(stream))
+            try:
+                endpoint = (not self.is_hold_to_talk
+                            and (getattr(self, '_voiceprint_session', None) is None
+                                 or self._voiceprint_session.mode != 'enroll')
+                            and not (feedback_enabled and preview_policy.suppress)
+                            and stream is not None
+                            and self.online_recognizer.is_endpoint(stream))
+            except Exception as exc:
+                print(f"[Decoder] ⚠️ 端点检测异常 ({type(exc).__name__})，忽略本次断句", flush=True)
+                endpoint = False
             endpoint_stable_blocks = (endpoint_stable_blocks + 1
                                       if endpoint and not partial_changed else 0)
             should_mid_finalize = (
@@ -6898,8 +7202,11 @@ class ASRDesktopEngine:
                     self._seg_frozen_by_cmd_a = False
                     self._stream_recovery_blocked = False
                     if stream is not None:
-                        self.online_recognizer.reset(stream)
-                        stream.accept_waveform(16000, self._prewarm_zeros)
+                        try:
+                            self.online_recognizer.reset(stream)
+                            stream.accept_waveform(16000, self._prewarm_zeros)
+                        except Exception as exc:
+                            print(f"[Decoder] ⚠️ 流式状态复位异常 ({type(exc).__name__})", flush=True)
 
         if session_id != self.current_session_id:
             print(f"[Decoder] 会话 #{session_id} 已过期 (当前 #{self.current_session_id})，丢弃末尾定稿", flush=True)
@@ -6940,28 +7247,15 @@ class ASRDesktopEngine:
                     full_audio, fallback=last_partial, is_session_end=True, session_id=session_id
                 )
         else:
-            with self.typing_lock:
-                if (session_id != self.current_session_id
-                        or getattr(self, '_is_secure_session', False)):
-                    return
-                draft = self.typed_in_seg
-                if draft:
-                    # The decoder's short-tail veto bypasses the finalizer.
-                    # Keep visible text as unfinalized recovery, never a commit.
-                    with self._history_lock:
-                        if not hasattr(self, '_recovery_texts'):
-                            self._recovery_texts = []
-                        self._recovery_texts.insert(0, draft)
-                    self.typed_in_seg = ''
-                    self._draft_cursor = None
-                    self._stream_recovery_blocked = True
-                    self._seg_frozen_by_cmd_a = True
-                    getattr(self, '_debug_hermes', lambda *a, **k: None)(
-                        session_id, 'commit', 'recovery', commit=False, recovery=True,
-                        frozen=True, dialog=bool(getattr(self, '_confirm_delete_dialog_open', False)),
-                        draft_matches=False)
-                    self._update_history_menu()
-                    self.safe_eval_js("window.showHudTip('草稿未完成定稿，请核对屏幕文字；需要时从历史菜单恢复', 5000);")
+            # The decoder's short-tail veto bypasses the finalizer.
+            # Preserve visible draft (typed_in_seg or streaming marked text) and clear underline.
+            self._preserve_unfinalized_draft(
+                session_id=session_id,
+                fallback_text="",
+                reason="short_tail_veto",
+                tip="草稿未完成定稿，请核对屏幕文字；需要时从历史菜单恢复",
+                freeze_segment=True,
+            )
 
     def stop_recording(self, expected_session_id=None, expected_press=None):
         with self._start_lock:
